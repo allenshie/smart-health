@@ -46,6 +46,20 @@ targets:
 - **log：** 未另外設定 logging 時（例如直接以 `uvicorn` 啟動），後端輸出 INFO 以上的 log 到 stderr，格式為 `時間 level logger 名稱: 訊息`；`httpx`、`httpcore` 只輸出 WARNING 以上。以 `--log-config` 等方式已設定 root logger 時，沿用既有設定。
 - 被監控服務要提供 `GET /topology` 與 `GET /status`，格式見 `contract/README.md`；使用函式庫的服務見 `docs/INTEGRATION.md`。
 
+### 1.1 修改設定後套用
+
+後端只在啟動時讀取一次設定，**不會自動重新載入**。修改 `config/targets.yaml` 之後，重新啟動 Health App 才會生效：
+
+```bash
+docker compose -f deploy/docker-compose.yml restart health-app
+curl -s http://127.0.0.1:<port>/api/targets   # 確認新目標的 id 出現在清單中
+```
+
+- `<port>`：bridge 網路是 `SMART_HEALTH_PORT`，host 網路是 `UVICORN_PORT`（預設都是 `8000`）。
+- **設定有錯時：** 容器會反覆重啟，`docker compose -f deploy/docker-compose.yml ps` 的狀態在 `Restarting` 與 `Up … (health: starting)` 之間交替，`/api/targets` 連不上。原因同上方「設定錯誤時啟動會失敗」，`logs health-app` 中有 `ConfigError` 與欄位路徑。修正後再執行一次 `restart`。
+- **改的是 compose 檔本身**（port、`image`、網路）時，`restart` 不會套用，要用 `docker compose -f deploy/docker-compose.yml up -d`。反過來，只改 `targets.yaml` 時，`up -d` 不會重建容器，也不會套用，要用 `restart`。
+- **單一檔案的 bind mount：** `targets.yaml` 以單一檔案掛入容器。`sed -i` 與部分編輯器存檔時會換掉檔案（inode 改變），執行中的容器仍看到舊的內容；`restart` 時 Docker 依路徑重新掛載，會讀到新的內容。上面的 `restart` 對一般存檔與 `sed -i` 都適用（兩種方式都已實測）。
+
 ## 2. compose
 
 正式部署從追蹤的範本 `deploy/docker-compose.example.yml` 出發：直接使用 Docker Hub 的映像檔（第 4 節），部署主機不需要建置。
@@ -71,6 +85,8 @@ SMART_HEALTH_PORT=9000 docker compose -f deploy/docker-compose.yml up -d   # 改
 - 對外 port 由 `SMART_HEALTH_PORT` 指定，預設 `8000`；容器內固定監聽 8000。
 - `config/targets.yaml` 以唯讀 bind mount 掛入。檔案不存在時 compose 會直接失敗（`bind source path does not exist`），不會自動建立同名目錄。
 - bind mount 的相對路徑（`../config/targets.yaml`）以 compose 檔所在的目錄為基準；把 compose 檔複製到 `deploy/` 以外的位置時，要修改 `source` 的路徑。
+- **用 `sudo` 執行時：** `sudo` 會重設環境變數，`SMART_HEALTH_PORT=9000 sudo docker compose …` 中的 `SMART_HEALTH_PORT` 不會傳給 compose，結果仍是預設的 `8000`。建議直接修改複製出來的 `deploy/docker-compose.yml`，例如把 `"${SMART_HEALTH_PORT:-8000}:8000"` 改成 `"9000:8000"`。`sudo SMART_HEALTH_PORT=9000 docker compose …` 是否可行取決於 sudoers 的設定，不當成主要的寫法。
+- 專案名稱固定為 `smart-health`，見 2.4。
 
 ### 2.2 host 網路
 
@@ -84,6 +100,8 @@ UVICORN_PORT=8000 docker compose -f deploy/docker-compose.yml up -d
 
 host 網路沒有 port 對應，容器直接使用主機的 port，所以 port 改由 `UVICORN_PORT` 指定（預設 `8000`），注意不要和主機上其他服務衝突。
 
+用 `sudo` 執行時，`UVICORN_PORT` 同樣不會傳給 compose（見 2.1）。請直接修改複製出來的檔案，把 `${UVICORN_PORT:-8000}` 改成固定的 port。
+
 ### 2.3 環境變數
 
 | 環境變數 | 預設 | 說明 |
@@ -92,6 +110,21 @@ host 網路沒有 port 對應，容器直接使用主機的 port，所以 port �
 | `SMART_HEALTH_STATIC_DIR` | `/app/static` | 前端靜態檔目錄；設定了但不存在時啟動失敗 |
 | `UVICORN_HOST`、`UVICORN_PORT` | `0.0.0.0`、`8000` | 容器內的監聽位址與 port |
 | `SMART_HEALTH_PORT` | `8000` | 只用於由 example 複製的 compose 檔（bridge 網路），主機端的對外 port |
+
+### 2.4 專案名稱與已部署主機的遷移
+
+範本以 `name: smart-health` 固定 compose 專案名稱，容器是 `smart-health-health-app-1`，不隨 compose 檔所在的目錄改變。較早的範本，以及已刪除的 `docker-compose.yml`、`docker-compose.host.yml`，都沒有 `name:`：專案名稱是 compose 檔所在目錄的名稱 `deploy`，容器是 `deploy-health-app-1`，容易和其他放在 `deploy/` 的專案混淆。
+
+- **已部署、不重新複製範本的主機：** 維持原樣即可，不需要任何動作。`restart`、`up -d`、`logs` 照常使用原本的 `deploy/docker-compose.yml`。
+- **重新從新範本複製時：** 專案名稱會從 `deploy` 變成 `smart-health`，`up -d` 會建立新的容器，舊的 `deploy-health-app-1` 仍繼續執行。host 網路下兩者會搶同一個 port，新容器會因 `address already in use` 反覆重啟。所以要先停掉舊的專案，再複製與啟動：
+
+  ```bash
+  docker compose -f deploy/docker-compose.yml down   # 還是舊檔時；已經換成新檔時改用 docker compose -p deploy down
+  cp deploy/docker-compose.yml deploy/docker-compose.yml.bak          # 保留原本的修改（port、host 網路）
+  cp deploy/docker-compose.example.yml deploy/docker-compose.yml      # 再依 .bak 重新修改
+  docker compose -f deploy/docker-compose.yml up -d
+  docker ps --format '{{.Names}}'   # 只剩 smart-health-health-app-1，沒有 deploy-health-app-1
+  ```
 
 ## 3. 網路與安全限制
 
@@ -102,6 +135,38 @@ host 網路沒有 port 對應，容器直接使用主機的 port，所以 port �
 - 被監控服務的 `/topology`、`/status` 同樣沒有驗證，只應開放給 Health App 所在的網路。
 - 後端只驗證並轉傳被監控服務的內容，**不會重新遮蔽 `message`**；遮蔽由各服務端負責，見 `docs/INTEGRATION.md`。
 - `config/targets.yaml`、`.env` 已被 `.dockerignore` 排除，不會進入映像檔。
+- 需要從外部查看畫面時，用 SSH 通道（3.1），不要對外開放 Health App 的 port。
+
+### 3.1 從外部查看畫面（SSH 通道）
+
+適用於能 SSH 登入 Health App 所在的主機，但不能、也不應該直接連到它的 port 的情況。在自己的電腦執行，保持終端機開著：
+
+```bash
+ssh -N -o ExitOnForwardFailure=yes -L <本機port>:127.0.0.1:<port> -p <SSH port> <使用者>@<主機>
+```
+
+- **`<port>`：** Health App 在主機上的 port，bridge 網路是 `SMART_HEALTH_PORT`，host 網路是 `UVICORN_PORT`（預設都是 `8000`）。`<本機port>` 選一個自己電腦上沒在使用的 port，例如 `18000`。
+- **使用：** 用瀏覽器開 `http://localhost:<本機port>/#/`。關掉終端機、按 Ctrl+C 或斷線時，通道就會關閉，主機上的 Health App 不受影響。
+- **`-N`：** 只建立通道，不開 shell。
+- **一定要加 `-o ExitOnForwardFailure=yes`：** 不加時，如果 `<本機port>` 已被佔用，SSH 只會印出 `bind [127.0.0.1]:<本機port>: Address already in use` 與 `Could not request local forwarding.`，連線仍然維持，看起來和成功一樣，其實沒有轉送，瀏覽器開到的可能是本機的其他服務。加上之後 SSH 會立即結束（exit 255），換一個 `<本機port>` 再執行即可。
+- **存成 `~/.ssh/config` 的別名：**
+
+  ```text
+  Host <別名>
+      HostName <主機>
+      Port <SSH port>
+      User <使用者>
+      LocalForward <本機port> 127.0.0.1:<port>
+      ExitOnForwardFailure yes
+  ```
+
+  寫進 config 只是存下設定，**不會自動建立通道**。每次查看都要先執行 `ssh -N <別名>`；或用 `ssh <別名>` 登入時同時建立通道，登出時通道一起關閉。
+- **確認通道：**
+
+  ```bash
+  ss -ltn '( sport = :<本機port> )'              # 有 LISTEN；macOS 沒有 ss 時用 lsof -iTCP:<本機port> -sTCP:LISTEN
+  curl http://localhost:<本機port>/api/targets   # 回傳目標清單
+  ```
 
 ## 4. 映像檔
 
@@ -126,7 +191,7 @@ docker pull <DOCKERHUB_REPO>@sha256:<digest>        # 依 digest 固定（digest
 
 Docker Hub repository 是 private 時，部署主機要先 `docker login`。
 
-**平台：** `linux/amd64` 已驗證。`linux/arm64` 由 CI 建置並以 QEMU smoke test，**實機（例如 Orin）尚未驗證，部署到 arm64 主機前必須驗證。**
+**平台：** `linux/amd64` 已驗證。`linux/arm64` 由 CI 建置並以 QEMU smoke test，並已在 NVIDIA Jetson Orin 實機驗證（JetPack R36.4.3、host 網路、映像檔 `0.3.0`，2026-11）。
 
 ### 4.2 Dockerfile
 

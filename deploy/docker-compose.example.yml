@@ -4,9 +4,14 @@
 #   cp config/targets.example.yaml config/targets.yaml   # 填入實際目標
 #   docker compose -f deploy/docker-compose.yml up -d
 # 複製出來的 deploy/docker-compose.yml 含本機設定，不進版控（config/targets.yaml 也是）。
+# 用 sudo 執行 docker compose 時，shell 的變數（SMART_HEALTH_PORT、UVICORN_PORT）不會傳給 compose，
+# 請直接修改複製出來的檔案，例如把 ${SMART_HEALTH_PORT:-8000} 改成固定的 port。
 # 升版時把 image 的 tag 改成新版本，可用的版本見 CHANGELOG.md（不提供 latest）。
 # bind mount 的相對路徑以 compose 檔所在的目錄為基準；複製到 deploy/ 以外的位置時，要修改 source 的路徑。
-# 說明見 docs/DEPLOY.md 第 2 節。
+# 說明見 docs/DEPLOY.md 第 1、2 節。
+# 專案名稱固定為 smart-health（容器 smart-health-health-app-1），不隨 compose 檔所在的目錄改變。
+name: smart-health
+
 services:
   health-app:
     image: allen70429/smart-health-app:0.3.0

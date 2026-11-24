@@ -28,6 +28,9 @@ docker compose -f deploy/docker-compose.yml up -d
 
 瀏覽 `http://<主機>:8000`（服務總覽）。對外 port、host 網路、設定檔欄位與網路安全限制見 [`docs/DEPLOY.md`](docs/DEPLOY.md)。
 
+- 修改 `config/targets.yaml` 後，要執行 `docker compose -f deploy/docker-compose.yml restart health-app` 才會生效（[修改設定後套用](docs/DEPLOY.md#11-修改設定後套用)）。
+- Health App 沒有驗證，不要對外開放 port；從外部查看畫面時用 SSH 通道（[從外部查看畫面](docs/DEPLOY.md#31-從外部查看畫面ssh-通道)）。
+
 ## 文件
 
 | 文件 | 內容 |

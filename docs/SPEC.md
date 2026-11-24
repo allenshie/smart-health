@@ -701,7 +701,7 @@ smart_health/
 
 ## 10. 發布與部署
 
-- 映像檔支援 `linux/amd64`、`linux/arm64`，因為部署主機尚未決定，可能是 Orin。`linux/amd64` 已驗證；`linux/arm64` 由 CI 建置並以 QEMU smoke test，實機（例如 Orin）尚未驗證，部署到 arm64 主機前必須驗證。
+- 映像檔支援 `linux/amd64`、`linux/arm64`，因為部署主機尚未決定，可能是 Orin。`linux/amd64` 已驗證；`linux/arm64` 由 CI 建置並以 QEMU smoke test，並已在 NVIDIA Jetson Orin 實機驗證（JetPack R36.4.3、host 網路、映像檔 `0.3.0`，2026-11）。
 - `deploy/docker-compose.example.yml` 以註解提供 host 網路的寫法：已知部分 Orin 的 kernel 沒有 iptables `raw` 表，Docker bridge 網路無法建立。
 - 函式庫 tag 用 `record-vX.Y.Z`，App tag 用 `app-vX.Y.Z`，兩者獨立。
 - CI 有兩個 workflow。`ci.yml` 是唯一的入口，push 到 `main`、push `app-vX.Y.Z` tag、pull request 與手動執行時觸發，只改 `**/*.md`、`docs/**` 時跳過（tag 不套用路徑過濾）；測試全部通過後才呼叫 `docker.yml`：

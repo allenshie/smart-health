@@ -55,15 +55,28 @@
 - **正式部署改用 compose 範本**（§9、§10、[docs/DEPLOY.md](docs/DEPLOY.md)）：追蹤 `deploy/docker-compose.example.yml`，直接拉 Docker Hub 的映像檔（目前 `allen70429/smart-health-app:0.3.0`），部署主機不再建置。刪除 `deploy/docker-compose.yml`、`deploy/docker-compose.host.yml`；host 網路的寫法改成 example 中的註解。
 - **發布：** 發布 `app-vX.Y.Z` 時，example 的 `image` 必須是同一版本；CI 在 tag 執行時檢查，不一致時不推送（[docs/DEPLOY.md](docs/DEPLOY.md) 第 5 節）。
 - **文件：** 本機測試、函式庫打包、CI、開發環境與 e2e 的說明從 README 移到 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
+- **compose 範本加上 `name: smart-health`**（[docs/DEPLOY.md](docs/DEPLOY.md) 2.4）：專案名稱固定，容器是 `smart-health-health-app-1`，不再隨目錄變成 `deploy`。開頭註解補上：用 `sudo` 執行時，shell 的變數不會傳給 compose。
+- **部署文件補充**（[docs/DEPLOY.md](docs/DEPLOY.md)）：
+  - 修改 `targets.yaml` 後以 `restart health-app` 套用，包括設定錯誤時的現象，以及 `sed -i` 換掉檔案時也適用（1.1）。
+  - 用 SSH 通道從外部查看畫面，以及 `ExitOnForwardFailure` 的用途（3.1）。
+  - `sudo` 不會帶入 `SMART_HEALTH_PORT`、`UVICORN_PORT`，建議直接修改複製出來的 compose 檔（2.1、2.2）。
+  - `linux/arm64` 已在 NVIDIA Jetson Orin 實機驗證（JetPack R36.4.3、host 網路、`0.3.0`）（4.1）。
+  - README 的快速開始加上前兩項的說明與連結。
 
 **遷移**
 
-- 從 example 複製出自己的 compose 檔，之後不需要 `--build`：
+- 從 example 複製出自己的 compose 檔，之後不需要 `--build`。原本執行中的 Health App 專案名稱是 `deploy`，要先停掉（見下一點）：
 
   ```bash
+  docker compose -p deploy down
   cp deploy/docker-compose.example.yml deploy/docker-compose.yml
   docker compose -f deploy/docker-compose.yml up -d
   ```
+
+- **專案名稱：** 沒有 `name:` 的 compose 檔（較早的範本，以及已刪除的 `docker-compose.yml`、`docker-compose.host.yml`）專案名稱是 `deploy`，容器是 `deploy-health-app-1`。
+  - 已部署、不重新複製範本的主機維持原樣即可，不需要動作。
+  - 重新從新範本複製時，先用舊檔 `docker compose -f deploy/docker-compose.yml down`，或 `docker compose -p deploy down`，再複製並 `up -d`。沒有先停掉時，舊容器仍在執行，host 網路下兩者會搶同一個 port。
+  - 用 `docker ps --format '{{.Names}}'` 確認只剩 `smart-health-health-app-1`。
 
 - 原本用 `docker-compose.host.yml` 的主機：同樣複製 example，依其中的註解改成 host 網路，再以 `UVICORN_PORT=8000 docker compose -f deploy/docker-compose.yml up -d` 啟動。
 - `deploy/docker-compose.yml` 不再進版控（已列在 `.gitignore`）。本機改過舊的 `deploy/docker-compose.yml` 時，`git pull` 前先備份。
