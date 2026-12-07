@@ -12,14 +12,14 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime
 
-from .colors import GRAY, color_for_state, summary_color
+from .colors import GRAY, color_for_state, external_color, internal_color, summary_color
 from .config import AppConfig, TargetConfig
-from .contract import StatusDoc, TopologyDoc
+from .contract import NodeStatus, StatusDoc, TopologyDoc
 from .models import NodeView, TargetDetail, TargetSummary, TopologyView, Transition
 
 log = logging.getLogger(__name__)
 
-TransitionKey = tuple[str, str, str]
+TransitionKey = tuple[str, str, str, str]  # (scope, node, at, to)
 
 
 @dataclass
@@ -32,11 +32,18 @@ class _TargetState:
     transitions: list[Transition] = field(default_factory=list)  # 新到舊（依收到順序）
     stored_keys: set[TransitionKey] = field(default_factory=set)
     last_response_keys: set[TransitionKey] = field(default_factory=set)
-    extra_nodes: frozenset[str] = frozenset()
+    extra_ids: frozenset[tuple[str, str]] = frozenset()  # (scope, id)
 
 
 def _now() -> datetime:
     return datetime.now().astimezone()
+
+
+def _known_ids(state: _TargetState) -> tuple[set[str], set[str]]:
+    """架構內的（節點 id，外部節點 id）。"""
+    if state.topology is None:
+        return set(), set()
+    return {n.id for n in state.topology.nodes}, {e.id for e in state.topology.externals}
 
 
 class TargetStore:
@@ -65,79 +72,112 @@ class TargetStore:
         self._merge_transitions(state, status)
 
     def _note_extra_nodes(self, state: _TargetState, status: StatusDoc) -> None:
-        known = {n.id for n in state.topology.nodes} if state.topology else set()
-        extra = frozenset(status.nodes) - known
-        if extra != state.extra_nodes and extra:
-            log.info("目標 %s 的狀態含架構未列的節點，已忽略: %s", state.config.id, sorted(extra))
-        state.extra_nodes = extra
+        known_nodes, known_externals = _known_ids(state)
+        extra = frozenset(
+            [("node", i) for i in status.nodes if i not in known_nodes]
+            + [("external", i) for i in status.externals if i not in known_externals]
+        )
+        if extra != state.extra_ids and extra:
+            log.info(
+                "目標 %s 的狀態含架構未列的節點或外部節點，已忽略: %s",
+                state.config.id,
+                sorted(f"{scope}:{ident}" for scope, ident in extra),
+            )
+        state.extra_ids = extra
 
     def _merge_transitions(self, state: _TargetState, status: StatusDoc) -> None:
-        known = {n.id for n in state.topology.nodes} if state.topology else set()
+        known_nodes, known_externals = _known_ids(state)
+        known = {"node": known_nodes, "external": known_externals}
         response_keys: set[TransitionKey] = set()
         batch: list[Transition] = []
         for item in status.recent_transitions:  # 服務給的順序：新到舊
-            key = (item.node, item.at, item.to)
+            key = (item.scope, item.node, item.at, item.to)
             response_keys.add(key)
-            if item.node not in known:
+            if item.node not in known[item.scope]:
                 continue
             if key in state.stored_keys or key in state.last_response_keys:
                 continue
             state.last_response_keys.add(key)  # 同一批內重複也只收一次
             batch.append(
-                Transition(node=item.node, from_=item.from_, to=item.to, reason=item.reason, at=item.at)
+                Transition(
+                    node=item.node,
+                    scope=item.scope,
+                    from_=item.from_,
+                    to=item.to,
+                    reason=item.reason,
+                    at=item.at,
+                )
             )
         merged = (batch + state.transitions)[: self._history_limit]
         state.transitions = merged
-        state.stored_keys = {(t.node, t.at, t.to) for t in merged}
+        state.stored_keys = {(t.scope, t.node, t.at, t.to) for t in merged}
         state.last_response_keys = response_keys
 
     # ---- 讀取 ----
 
+    def _views(
+        self, state: _TargetState, ids: list[str], current: dict[str, NodeStatus] | None
+    ) -> dict[str, NodeView]:
+        """節點與外部節點共用：不是 online 一律灰色、reason 為連線代碼。"""
+        online = state.connection == "online" and current is not None
+        views: dict[str, NodeView] = {}
+        for ident in ids:
+            item = current.get(ident) if online else None
+            if item is not None:
+                views[ident] = NodeView(
+                    state=item.state,
+                    reason=item.reason,
+                    message=item.message,
+                    since=item.since,
+                    metrics=dict(item.metrics),
+                    color=color_for_state(item.state),
+                )
+                continue
+            reason = "status_missing" if online else state.connection
+            views[ident] = NodeView(
+                state=None, reason=reason, message=None, since=None, metrics={}, color=GRAY
+            )
+        return views
+
     def _node_views(self, state: _TargetState) -> dict[str, NodeView]:
         if state.topology is None:
             return {}
-        online = state.connection == "online" and state.status is not None
-        views: dict[str, NodeView] = {}
-        for node in state.topology.nodes:
-            if not online:
-                reason = state.connection
-                views[node.id] = NodeView(
-                    state=None, reason=reason, message=None, since=None, metrics={}, color=GRAY
-                )
-                continue
-            current = state.status.nodes.get(node.id)
-            if current is None:
-                views[node.id] = NodeView(
-                    state=None, reason="status_missing", message=None, since=None, metrics={}, color=GRAY
-                )
-            else:
-                views[node.id] = NodeView(
-                    state=current.state,
-                    reason=current.reason,
-                    message=current.message,
-                    since=current.since,
-                    metrics=dict(current.metrics),
-                    color=color_for_state(current.state),
-                )
-        return views
+        current = state.status.nodes if state.status else None
+        return self._views(state, [n.id for n in state.topology.nodes], current)
 
-    def _summary(self, state: _TargetState, nodes: dict[str, NodeView]) -> TargetSummary:
+    def _external_views(self, state: _TargetState) -> dict[str, NodeView]:
+        if state.topology is None:
+            return {}
+        current = state.status.externals if state.status else None
+        return self._views(state, [e.id for e in state.topology.externals], current)
+
+    def _summary(
+        self, state: _TargetState, nodes: dict[str, NodeView], externals: dict[str, NodeView]
+    ) -> TargetSummary:
+        internal = [n.color for n in nodes.values()]
+        external = [e.color for e in externals.values()]
         return TargetSummary(
             id=state.config.id,
             name=state.config.name,
             connection=state.connection,
-            summary_color=summary_color(state.connection, (n.color for n in nodes.values())),
+            summary_color=summary_color(state.connection, internal + external),
+            internal_color=internal_color(state.connection, internal),
+            external_color=external_color(state.connection, external, has_externals=bool(externals)),
             last_success_at=state.last_success_at,
         )
 
     def list_views(self) -> list[TargetSummary]:
-        return [self._summary(s, self._node_views(s)) for s in self._targets.values()]
+        return [
+            self._summary(s, self._node_views(s), self._external_views(s))
+            for s in self._targets.values()
+        ]
 
     def get_view(self, target_id: str) -> TargetDetail | None:
         state = self._targets.get(target_id)
         if state is None:
             return None
         nodes = self._node_views(state)
+        externals = self._external_views(state)
         topology = None
         if state.topology is not None:
             t = state.topology
@@ -147,9 +187,12 @@ class TargetStore:
                 topology_version=t.topology_version,
                 lanes=t.lanes,
                 nodes=t.nodes,
+                externals=t.externals,
             )
-        summary = self._summary(state, nodes)
-        return TargetDetail(**summary.model_dump(), topology=topology, nodes=nodes)
+        summary = self._summary(state, nodes, externals)
+        return TargetDetail(
+            **summary.model_dump(), topology=topology, nodes=nodes, externals=externals
+        )
 
     def get_transitions(self, target_id: str, limit: int) -> list[Transition] | None:
         """由新到舊回傳最多 limit 筆；未知目標回 None。limit 小於 1 拋 ValueError。"""

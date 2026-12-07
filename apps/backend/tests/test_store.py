@@ -192,7 +192,8 @@ def test_transition_serializes_from_alias(topology_edge, status_edge):
     store = make_store()
     feed(store, topology_edge, status_edge)
     data = json.loads(store.get_transitions("t1", 1)[0].model_dump_json(by_alias=True))
-    assert set(data) == {"node", "from", "to", "reason", "at"}
+    assert set(data) == {"node", "scope", "from", "to", "reason", "at"}
+    assert data["scope"] == "node"
 
 
 @pytest.mark.parametrize("connection", ["offline", "invalid_response", "incompatible"])

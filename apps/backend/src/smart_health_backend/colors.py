@@ -34,3 +34,15 @@ def summary_color(connection: str, colors: Iterable[str]) -> str:
         if color in present:
             return color
     return GRAY
+
+
+def internal_color(connection: str, colors: Iterable[str]) -> str:
+    """內部節點顏色：算法同 summary_color，只是輸入只含內部節點。"""
+    return summary_color(connection, colors)
+
+
+def external_color(connection: str, colors: Iterable[str], *, has_externals: bool) -> str | None:
+    """外部節點顏色；架構沒有外部節點時為 None，其餘算法同 summary_color。"""
+    if not has_externals:
+        return None
+    return summary_color(connection, colors)

@@ -5,10 +5,11 @@
 
 from __future__ import annotations
 
-from pydantic import BaseModel
-from pydantic import ConfigDict, Field
+from typing import Literal
 
-from .contract import Lane, TopologyNode
+from pydantic import BaseModel, ConfigDict, Field
+
+from .contract import ExternalDef, Lane, TopologyNode
 
 
 class _Frozen(BaseModel):
@@ -22,6 +23,8 @@ class TargetSummary(_Frozen):
     name: str
     connection: str
     summary_color: str
+    internal_color: str
+    external_color: str | None
     last_success_at: str | None
 
 
@@ -31,6 +34,7 @@ class TopologyView(_Frozen):
     topology_version: str
     lanes: list[Lane]
     nodes: list[TopologyNode]
+    externals: list[ExternalDef]
 
 
 class NodeView(_Frozen):
@@ -45,12 +49,14 @@ class NodeView(_Frozen):
 class TargetDetail(TargetSummary):
     topology: TopologyView | None
     nodes: dict[str, NodeView]
+    externals: dict[str, NodeView]
 
 
 class Transition(_Frozen):
     model_config = ConfigDict(populate_by_name=True, frozen=True)
 
     node: str
+    scope: Literal["node", "external"]
     from_: str | None = Field(alias="from")
     to: str
     reason: str | None

@@ -30,6 +30,7 @@ Timestamp = Annotated[
 ]
 VersionStr = Annotated[str, StringConstraints(pattern=r"^[0-9a-f]{16}$")]
 State = Literal["ok", "degraded", "unavailable", "waiting", "disabled"]
+Scope = Literal["node", "external"]
 FiniteFloat = Annotated[float, Field(allow_inf_nan=False)]
 MetricValue = int | FiniteFloat | str | bool | None
 
@@ -55,11 +56,18 @@ class Lane(_Model):
     nodes: list[IdStr]
 
 
+class ExternalDef(_Model):
+    id: IdStr
+    label: str
+    kind: IdStr
+
+
 class TopologyNode(_Model):
     id: IdStr
     label: str
     upstream: list[IdStr]
     dependencies: list[IdStr]
+    externals: list[IdStr] = []  # 可能指向 topology.externals 沒有的 id（schema 無法檢查），照樣傳遞
 
 
 class TopologyDoc(_Model):
@@ -69,6 +77,7 @@ class TopologyDoc(_Model):
     topology_version: VersionStr
     lanes: list[Lane]
     nodes: list[TopologyNode]
+    externals: list[ExternalDef] = []
 
 
 class NodeStatus(_Model):
@@ -85,6 +94,7 @@ class StatusTransition(_Model):
     to: State
     reason: ReasonStr | None
     at: Timestamp
+    scope: Scope = "node"
 
 
 class StatusDoc(_Model):
@@ -96,12 +106,15 @@ class StatusDoc(_Model):
     evaluated_at: Timestamp | None
     evaluation_age_s: float = Field(ge=0, allow_inf_nan=False)
     nodes: dict[IdStr, NodeStatus]
+    externals: dict[IdStr, NodeStatus] = {}
     recent_transitions: list[StatusTransition] = Field(max_length=50)
 
     @model_validator(mode="after")
     def _empty_before_first_evaluation(self) -> StatusDoc:
-        if self.evaluated_at is None and (self.nodes or self.recent_transitions):
-            raise ValueError("evaluated_at 為 null 時 nodes 與 recent_transitions 必須為空")
+        if self.evaluated_at is None and (
+            self.nodes or self.externals or self.recent_transitions
+        ):
+            raise ValueError("evaluated_at 為 null 時 nodes、externals 與 recent_transitions 必須為空")
         return self
 
 

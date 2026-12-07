@@ -51,7 +51,11 @@ async def test_targets_list_shape(network, make_service):
     body = resp.json()
     assert resp.status_code == 200
     assert [t["id"] for t in body] == ["edge-b", "edge-a"]
-    assert set(body[0]) == {"id", "name", "connection", "summary_color", "last_success_at"}
+    assert set(body[0]) == {
+        "id", "name", "connection", "summary_color", "internal_color", "external_color", "last_success_at",
+    }
+    assert body[0]["external_color"] is None
+    assert body[0]["internal_color"] == body[0]["summary_color"]
 
 
 async def test_target_detail_has_topology_and_colors(network, make_service):
@@ -65,6 +69,11 @@ async def test_target_detail_has_topology_and_colors(network, make_service):
     assert body["nodes"]["infer"]["color"] == "gray"
     assert body["summary_color"] == "red"
     assert set(body["nodes"]["infer"]) == {"state", "reason", "message", "since", "metrics", "color"}
+    # 舊服務：外部欄位都是空值，既有欄位不變
+    assert body["externals"] == {}
+    assert body["topology"]["externals"] == []
+    assert all(n["externals"] == [] for n in body["topology"]["nodes"])
+    assert body["external_color"] is None
 
 
 async def test_unknown_target_returns_404(network, make_service):
@@ -107,7 +116,7 @@ async def test_transitions_limit_default_and_max(network, make_service, status_e
     assert len(over) == 70  # 壓到 history_limit
     assert len(five) == 5
     assert default[0]["at"] == "2026-11-05T10:02:50+08:00"  # 最新在前
-    assert set(default[0]) == {"node", "from", "to", "reason", "at"}  # 鍵為 from，不是 from_
+    assert set(default[0]) == {"node", "scope", "from", "to", "reason", "at"}  # 鍵為 from，不是 from_
 
 
 @pytest.mark.parametrize("value", ["0", "-1", "abc", "1.5"])
@@ -245,3 +254,39 @@ async def test_lifespan_startup_failure_closes_client(network, make_service, mon
             pass
     assert len(created) == 1
     assert created[0].is_closed
+
+
+def build_relay(network, topology_relay, status_relay):
+    from support import FakeService
+
+    network.add("relay-a", FakeService(topology_relay, status_relay))
+    app = create_app(make_config(["relay-a"]), transport=httpx.MockTransport(network.handler))
+    return app
+
+
+async def test_relay_target_json_shape(network, topology_relay, status_relay):
+    app = build_relay(network, topology_relay, status_relay)
+    async with api_client(app) as client:
+        await wait_until(lambda: app.state.store.list_views()[0].connection == "online")
+        listing = (await client.get("/api/targets")).json()
+        detail = (await client.get("/api/targets/relay-a")).json()
+        transitions = (await client.get("/api/targets/relay-a/transitions")).json()
+    (summary,) = listing
+    assert set(summary) == {
+        "id", "name", "connection", "summary_color", "internal_color", "external_color", "last_success_at",
+    }
+    assert (summary["internal_color"], summary["external_color"], summary["summary_color"]) == (
+        "green", "red", "red",
+    )
+    assert set(detail) == set(summary) | {"topology", "nodes", "externals"}
+    assert detail["topology"]["externals"] == [
+        {"id": "event-api", "label": "Event API", "kind": "http"},
+        {"id": "mqtt", "label": "MQTT broker", "kind": "mqtt"},
+    ]
+    assert [n["externals"] for n in detail["topology"]["nodes"]] == [[], ["mqtt"], ["event-api"]]
+    assert list(detail["externals"]) == ["event-api", "mqtt"]
+    assert set(detail["externals"]["mqtt"]) == {"state", "reason", "message", "since", "metrics", "color"}
+    assert detail["externals"]["mqtt"]["color"] == "red"
+    assert detail["externals"]["mqtt"]["reason"] == "disconnected"
+    assert [(t["scope"], t["node"]) for t in transitions] == [("node", "publish"), ("external", "mqtt")]
+    assert set(transitions[1]) == {"node", "scope", "from", "to", "reason", "at"}

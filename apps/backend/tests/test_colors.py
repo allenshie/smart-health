@@ -33,3 +33,13 @@ def test_summary_priority():
 )
 def test_summary_gray_when_not_online(connection):
     assert summary_color(connection, ["red", "green"]) == "gray"
+
+
+def test_internal_and_external_colors_use_same_algorithm():
+    from smart_health_backend.colors import external_color, internal_color
+
+    assert internal_color("online", ["green", "yellow"]) == "yellow"
+    assert external_color("online", ["green", "red"], has_externals=True) == "red"
+    assert external_color("online", [], has_externals=False) is None
+    assert external_color("stale", ["green"], has_externals=True) == "gray"
+    assert external_color("stale", [], has_externals=False) is None

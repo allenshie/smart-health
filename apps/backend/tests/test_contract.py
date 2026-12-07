@@ -235,3 +235,73 @@ def test_models_are_frozen():
     model = parse_status(dumps(load_fixture("status_edge_camera_down.json")))
     with pytest.raises(Exception):
         model.instance = "x"
+
+
+def test_relay_fixtures_parsed_with_externals():
+    topo_doc = load_fixture("topology_relay.json")
+    status_doc = load_fixture("status_relay_mqtt_down.json")
+    jsonschema.validate(topo_doc, TOPOLOGY_SCHEMA)
+    jsonschema.validate(status_doc, STATUS_SCHEMA)
+    topo = parse_topology(dumps(topo_doc))
+    status = parse_status(dumps(status_doc))
+    assert [(e.id, e.label, e.kind) for e in topo.externals] == [
+        ("event-api", "Event API", "http"),
+        ("mqtt", "MQTT broker", "mqtt"),
+    ]
+    assert {n.id: n.externals for n in topo.nodes} == {
+        "receive": [],
+        "publish": ["mqtt"],
+        "deliver": ["event-api"],
+    }
+    assert set(status.externals) == {"event-api", "mqtt"}
+    assert status.externals["mqtt"].reason == "disconnected"
+    assert [t.scope for t in status.recent_transitions] == ["node", "external"]
+
+
+@pytest.mark.parametrize("name", ["topology_edge.json", "topology_api.json"])
+def test_old_topology_has_no_externals(name):
+    topo = parse_topology(dumps(load_fixture(name)))
+    assert topo.externals == []
+    assert all(n.externals == [] for n in topo.nodes)
+
+
+@pytest.mark.parametrize("name", STATUS_FIXTURE_NAMES)
+def test_old_status_has_no_externals_and_scope_node(name):
+    status = parse_status(dumps(load_fixture(name)))
+    assert status.externals == {}
+    assert all(t.scope == "node" for t in status.recent_transitions)
+
+
+def test_node_externals_may_reference_unknown_ids():
+    doc = load_fixture("topology_relay.json")
+    doc["nodes"][1]["externals"] = ["nowhere"]
+    jsonschema.validate(doc, TOPOLOGY_SCHEMA)
+    assert parse_topology(dumps(doc)).nodes[1].externals == ["nowhere"]
+
+
+EXTERNAL_STATUS_NEGATIVE = {
+    "bad_external_id": _mutate(lambda d: d["externals"].update({"Bad": d["externals"]["mqtt"]})),
+    "bad_external_state": _mutate(lambda d: d["externals"]["mqtt"].update(state="nope")),
+    "bad_scope": _mutate(lambda d: d["recent_transitions"][0].update(scope="other")),
+    "external_null_not_empty": _mutate(lambda d: d.update(evaluated_at=None, nodes={}, recent_transitions=[])),
+}
+
+
+@pytest.mark.parametrize("name", sorted(EXTERNAL_STATUS_NEGATIVE))
+def test_external_status_negative_cases_rejected_by_both(name):
+    doc = EXTERNAL_STATUS_NEGATIVE[name](load_fixture("status_relay_mqtt_down.json"))
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(doc, STATUS_SCHEMA)
+    with pytest.raises(ContractError) as info:
+        parse_status(dumps(doc))
+    assert info.value.code == "invalid_response"
+
+
+@pytest.mark.parametrize("bad", [{"id": "Bad", "label": "x", "kind": "http"}, {"id": "a", "label": "x"}])
+def test_topology_bad_external_rejected_by_both(bad):
+    doc = load_fixture("topology_relay.json")
+    doc["externals"][0] = bad
+    with pytest.raises(jsonschema.ValidationError):
+        jsonschema.validate(doc, TOPOLOGY_SCHEMA)
+    with pytest.raises(ContractError):
+        parse_topology(dumps(doc))

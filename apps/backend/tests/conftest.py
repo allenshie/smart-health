@@ -24,6 +24,16 @@ def status_before_first() -> dict:
 
 
 @pytest.fixture
+def topology_relay() -> dict:
+    return load_fixture("topology_relay.json")
+
+
+@pytest.fixture
+def status_relay() -> dict:
+    return load_fixture("status_relay_mqtt_down.json")
+
+
+@pytest.fixture
 def make_service(topology_edge, status_edge) -> Callable[[], FakeService]:
     return lambda: FakeService(topology_edge, status_edge)
 
