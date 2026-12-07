@@ -621,3 +621,27 @@ body {
   width: 10px;
   height: 10px;
 }
+
+/*
+ * 小燈在總覽卡片內，而卡片本身帶 lamp-<總體顏色>：.lamp-<色> .lamp-dot 的特異性相同，
+ * 後出現的規則會贏，小燈會被卡片顏色蓋掉。用 .mini-lamp.lamp-<色> 提高特異性，讓最近的小燈顏色生效。
+ */
+.mini-lamp.lamp-green .lamp-dot {
+  background: var(--lamp-green);
+  box-shadow: var(--lamp-green-glow);
+}
+
+.mini-lamp.lamp-yellow .lamp-dot {
+  background: var(--lamp-yellow);
+  box-shadow: var(--lamp-yellow-glow);
+}
+
+.mini-lamp.lamp-red .lamp-dot {
+  background: var(--lamp-red);
+  box-shadow: var(--lamp-red-glow);
+}
+
+.mini-lamp.lamp-gray .lamp-dot {
+  background: var(--lamp-gray);
+  box-shadow: var(--lamp-gray-glow);
+}
