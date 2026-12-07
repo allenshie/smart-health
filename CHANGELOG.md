@@ -4,6 +4,32 @@
 
 ## 函式庫 `smart-health-record`
 
+### 0.2.0（2026-12-07）
+
+只新增 API，和 0.1.1 相容。**沒有外部節點的服務，`/topology`、`/status` 的輸出和 0.1.1 逐字相同**，`topology_version` 也不變。
+
+**新增**
+
+- **外部節點**（§2.3、§3.2、§5.1）：記錄跨出本程式邊界的依賴（HTTP API、MQTT broker 等）本服務能不能使用，對方不需要導入 smart_health。
+  - `HealthMonitor.add_external()` 回傳 `ExternalRecorder`；`HealthMonitor.external(id)` 依 id 取得同一個物件。`__init__` 公開的名稱多了 `ExternalRecorder`。
+  - 兩種模式：請求型（`record_success()`、`record_failure()`）與連線型（`set_connected()`）。
+  - 請求型連續失敗 ≥ `failure_threshold` 為 `unavailable`；連線型斷線或從未連上為 `unavailable`；`error_window_s` 內有失敗為 `degraded`。
+  - 不判斷 stuck、stale、上游、lane；不受 `wait_for_ready` 影響，寬限期從 `start()` 起算。
+  - 自動產生 metrics：請求型 `consecutive_failures`、`last_success_age_s`，連線型 `reconnects`、`disconnected_for_s`。
+  - id 和內部節點共用命名空間，重複時拋 `ValueError`。
+- **閒置探測**（§3.3）：請求型設定 `probe_idle_s` 後，整合端依 `next_probe_in_s()` 在閒置時探測，以 `record_probe_success()`、`record_failure()` 記錄結果。
+  - 計時用最後一筆結果（實際請求或探測、成功或失敗），轉紅之後照樣探測。
+  - 探測成功只在這串連續失敗全部屬於 `probe_recovers`（預設 `api_unreachable`）時恢復；含 `api_rejected` 等其他 reason 時，要等實際請求成功。
+  - 函式庫不做 I/O、不開執行緒，探測由整合端執行。
+- **內部節點受外部影響**（§3 規則 5a）：`add_node(externals=[...])` 宣告用到的外部節點。其中任一個為 `unavailable` 時，節點為 `waiting`，reason 為 `external_unavailable`，message 例如 `外部 mqtt 無法使用`。規則排在 dependency 之後、lane 之前，所以被擋住的節點不會另外因 stale 轉紅。
+- **通用契約**（§4、`contract/`）：`schema_version` 維持 1，新增非必要欄位：`/topology` 的 `externals`、`nodes[].externals`，`/status` 的 `externals`、`recent_transitions[].scope`。只在服務有外部節點時輸出；`topology_version` 納入存在時的 `externals`。新增 fixtures `topology_relay.json`、`status_relay_mqtt_down.json`，舊 fixtures 原樣有效。
+- 外部節點的狀態改變寫 log `external <id>: <from> -> <to> (reason=...)`；`bench_recorder.py` 多量測 `ExternalRecorder.record_success`（§5.3）。
+
+**相容性**
+
+- 要在畫面上看到外部節點，需要 Health App 0.4.0。Health App 0.3.0 讀到有外部節點的服務時忽略新欄位，看不到外部節點，但不會出錯（§4.1）。
+- 已知限制：被外部節點擋住、有設定 `stale_after_s` 的節點，在外部節點恢復後、下一次成功之前，可能短暫顯示 stale（§3、[docs/INTEGRATION.md](docs/INTEGRATION.md) 5.6）。
+
 ### 0.1.1（2026-11-11）
 
 只新增 API，和 0.1.0 相容。
@@ -46,13 +72,24 @@
 
 後端的版本一直是 0.1.0，以下依前端的版本列出。
 
-### 未發布
+### 前端 0.4.0（2026-12-07）
 
-映像檔內容不變，只改部署方式與文件。
+顯示外部節點（需要服務使用函式庫 0.2.0，或自行輸出契約的外部節點欄位），並改用 compose 範本部署。沒有外部節點的服務，畫面與 API 既有欄位的值都和 0.3.0 相同。
+
+**新增：外部節點**
+
+- **後端**（§6）：
+  - 解析 `/topology`、`/status` 的外部節點欄位；沒有這些欄位的服務照舊解析。
+  - `GET /api/targets` 每個目標多了 `internal_color`（只看內部節點）與 `external_color`（只看外部節點，沒有外部節點時為 `null`）。`summary_color` 改成看內部與外部節點，算法不變。
+  - `GET /api/targets/{id}` 多了 `topology.externals`、`topology.nodes[].externals` 與 `externals`（外部節點的狀態，規則和 `nodes` 相同：不是 `online` 一律灰、缺少狀態為 `status_missing`）。
+  - 狀態變化多了 `scope`（`node` 或 `external`），去重改用 `(scope, node, at, to)`。
+- **服務畫面**（§7.1）：架構有外部節點時分成「內部」「外部」兩區。外部區是卡片格線，顯示燈號、狀態、名稱、`kind`、`reason` 與 `last_status`；點擊後在詳細面板顯示，多一列「種類」。內部節點被外部節點擋住時，「說明」指出是哪個外部節點。
+- **服務總覽**（§7.1）：有外部節點的服務，卡片多一列「內部」「外部」兩個 10px 小燈，各有 `title` 與 `aria-label`（例如「外部：異常」）。統計列仍依 `summary_color` 計數。
 
 **變更**
 
-- **正式部署改用 compose 範本**（§9、§10、[docs/DEPLOY.md](docs/DEPLOY.md)）：追蹤 `deploy/docker-compose.example.yml`，直接拉 Docker Hub 的映像檔（目前 `allen70429/smart-health-app:0.3.0`），部署主機不再建置。刪除 `deploy/docker-compose.yml`、`deploy/docker-compose.host.yml`；host 網路的寫法改成 example 中的註解。
+- **總覽卡片的最小高度**由 132px 改為 156px，容納小燈這一列；有沒有小燈的卡片都同高（§7.1）。
+- **正式部署改用 compose 範本**（§9、§10、[docs/DEPLOY.md](docs/DEPLOY.md)）：追蹤 `deploy/docker-compose.example.yml`，直接拉 Docker Hub 的映像檔（`allen70429/smart-health-app:0.4.0`），部署主機不再建置。刪除 `deploy/docker-compose.yml`、`deploy/docker-compose.host.yml`；host 網路的寫法改成 example 中的註解。
 - **發布：** 發布 `app-vX.Y.Z` 時，example 的 `image` 必須是同一版本；CI 在 tag 執行時檢查，不一致時不推送（[docs/DEPLOY.md](docs/DEPLOY.md) 第 5 節）。
 - **文件：** 本機測試、函式庫打包、CI、開發環境與 e2e 的說明從 README 移到 [docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)。
 - **compose 範本加上 `name: smart-health`**（[docs/DEPLOY.md](docs/DEPLOY.md) 2.4）：專案名稱固定，容器是 `smart-health-health-app-1`，不再隨目錄變成 `deploy`。開頭註解補上：用 `sudo` 執行時，shell 的變數不會傳給 compose。
@@ -63,8 +100,14 @@
   - `linux/arm64` 已在 NVIDIA Jetson Orin 實機驗證（JetPack R36.4.3、host 網路、`0.3.0`）（4.1）。
   - README 的快速開始加上前兩項的說明與連結。
 
+**開發與測試**（§8.4、[docs/DEVELOPMENT.md](docs/DEVELOPMENT.md)）
+
+- 模擬服務新增 `relay` profile（`--profile relay`，另有 `--probe-idle-s`、`--failure-threshold`）：事件經 HTTP API（`event-api`，請求型、閒置探測）與 MQTT（`mqtt`，連線型）送出，涵蓋 9 個情境。dev compose 新增 `mock-relay`，`targets.dev.yaml` 新增對應目標。
+- e2e 新增 `externals.spec.ts` 與截圖 `relay.png`。dev compose 用其他專案名稱啟動時，以 `SMART_HEALTH_E2E_NETWORK`、`SMART_HEALTH_E2E_PROJECT` 指定網路與專案名稱。
+
 **遷移**
 
+- 已經從 example 複製出 `deploy/docker-compose.yml` 的主機：把其中的 `image` 改成 `allen70429/smart-health-app:0.4.0`，再 `docker compose -f deploy/docker-compose.yml up -d`。設定檔不需要修改。
 - 從 example 複製出自己的 compose 檔，之後不需要 `--build`。原本執行中的 Health App 專案名稱是 `deploy`，要先停掉（見下一點）：
 
   ```bash

@@ -81,7 +81,7 @@ SMART_HEALTH_PORT=9000 docker compose -f deploy/docker-compose.yml up -d   # 改
 ```
 
 - 複製出來的 `deploy/docker-compose.yml` 含本機設定，**不進版控**（已列在 `.gitignore`），可以直接修改。
-- 映像檔是 `image` 指定的正式版本（目前 `0.3.0`）。升版時把 tag 改成新版本，可用的版本見 `CHANGELOG.md`；不提供 `latest`。
+- 映像檔是 `image` 指定的正式版本（目前 `0.4.0`）。升版時把 tag 改成新版本，可用的版本見 `CHANGELOG.md`；不提供 `latest`。
 - 對外 port 由 `SMART_HEALTH_PORT` 指定，預設 `8000`；容器內固定監聽 8000。
 - `config/targets.yaml` 以唯讀 bind mount 掛入。檔案不存在時 compose 會直接失敗（`bind source path does not exist`），不會自動建立同名目錄。
 - bind mount 的相對路徑（`../config/targets.yaml`）以 compose 檔所在的目錄為基準；把 compose 檔複製到 `deploy/` 以外的位置時，要修改 `source` 的路徑。
@@ -183,7 +183,7 @@ ssh -N -o ExitOnForwardFailure=yes -L <本機port>:127.0.0.1:<port> -p <SSH port
 - 同一個 commit 的 `X.Y.Z` 與 `sha-` 指向同一個 digest。
 
 ```bash
-docker pull <DOCKERHUB_REPO>:0.3.0                  # 依版本
+docker pull <DOCKERHUB_REPO>:0.4.0                  # 依版本
 docker pull <DOCKERHUB_REPO>@sha256:<digest>        # 依 digest 固定（digest 列在 workflow 的 job summary）
 ```
 
