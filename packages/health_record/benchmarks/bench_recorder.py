@@ -7,6 +7,7 @@ import time
 import timeit
 
 from smart_health_record import NodeRecorder
+from smart_health_record.external import ExternalRecorder, make_external_spec
 
 N = 200_000
 REPEAT = 5
@@ -23,6 +24,9 @@ def main() -> None:
     rec = NodeRecorder("bench", time.monotonic, logging.getLogger("bench"))
     bench("record_success", rec.record_success)
     bench("record_skip", rec.record_skip)
+    ext = ExternalRecorder(make_external_spec("bench-ext", "Bench", kind="http"),
+                           time.monotonic, logging.getLogger("bench"))
+    bench("ExternalRecorder.record_success", ext.record_success)
 
 
 if __name__ == "__main__":
