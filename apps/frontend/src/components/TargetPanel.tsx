@@ -22,7 +22,7 @@ export function TargetPanel({ detail, backendError }: TargetPanelProps) {
 
   const topology = detail.topology;
   const externals = useMemo(() => topology?.externals ?? [], [topology]);
-  // 內部節點與外部節點共用同一個選取狀態（id 不會相撞，後端已擋）。
+  // 內部節點與外部節點共用同一個選取狀態（id 不會相撞：後端的契約驗證會拒絕兩者重複的架構）。
   const ids = useMemo(() => {
     const all = topology === null ? new Set<string>() : topologyNodeIds(topology);
     for (const e of externals) all.add(e.id);

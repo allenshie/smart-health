@@ -14,12 +14,14 @@ export interface ExternalCardProps {
   onSelect: (id: string) => void;
 }
 
-/** 外部節點卡片：燈號、狀態文字、名稱與種類，有 reason 與 last_status 時一併顯示。所有文字以純文字呈現。 */
+/** 外部節點卡片：燈號、狀態文字、名稱與種類，有 reason 與 last_status 時一併顯示（後端請求失敗時兩者都不顯示）。所有文字以純文字呈現。 */
 export function ExternalCard({ external, node, online, backendError = false, selected, onSelect }: ExternalCardProps) {
   const trusted = online && !backendError;
   const color = lampColor(node, trusted);
-  const reason = node?.reason ?? null;
+  // 後端請求失敗時 node 可能是舊資料，reason 與 last_status 都不顯示；只是目標不在線時 reason 是後端給的連線代碼，照常顯示。
+  const reason = backendError ? null : (node?.reason ?? null);
   const lastStatus =
+    !backendError &&
     node !== undefined && Object.prototype.hasOwnProperty.call(node.metrics, "last_status")
       ? node.metrics.last_status
       : undefined;
