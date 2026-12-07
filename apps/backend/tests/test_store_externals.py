@@ -10,7 +10,7 @@ from datetime import datetime, timedelta, timezone
 import pytest
 from support import make_config
 
-from smart_health_backend.contract import parse_status, parse_topology
+from smart_health_backend.contract import ExternalDef, parse_status, parse_topology
 from smart_health_backend.store import TargetStore
 
 NOW = datetime(2026, 11, 6, 12, 0, 0, 123456, tzinfo=timezone(timedelta(hours=8)))
@@ -211,14 +211,18 @@ def test_relay_transitions_carry_scope(topology_relay, status_relay):
 
 
 def test_dedup_key_includes_scope(topology_relay, status_relay):
-    # 同 id、at、to 但 scope 不同：不能互相去重
-    topology = copy.deepcopy(topology_relay)
-    topology["externals"].append({"id": "receive", "label": "R", "kind": "http"})
+    # 同 id、at、to 但 scope 不同：不能互相去重。
+    # 契約不再允許 id 相撞（parse_topology 會拒絕），這裡用 model_copy 繞過驗證，只測 store 的去重鍵。
+    topo_doc = parse_topology(json.dumps(topology_relay))
+    topo_clash = topo_doc.model_copy(
+        update={"externals": [*topo_doc.externals, ExternalDef(id="receive", label="R", kind="http")]}
+    )
     status = with_transitions(
         status_relay, [tr("receive", "node"), tr("receive", "external")]
     )
     store = make_store()
-    feed(store, topology, status)
+    store.set_topology("t1", topo_clash)
+    store.apply_status("t1", parse_status(json.dumps(status)), "online")
     assert [(t.scope, t.node) for t in store.get_transitions("t1", 10)] == [
         ("node", "receive"), ("external", "receive"),
     ]

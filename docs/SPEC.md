@@ -252,6 +252,7 @@ HTTP 執行緒 /status ◀── 讀取快取結果 ┘
 - `instance` 不套用 `id` 格式，只要求是非空字串。
 - `reason` 格式：`^[a-z][a-z0-9_]*$`，是固定代碼，不含動態內容。
 - `message` 是遮蔽過的人類可讀文字，最多 200 字元，可為 `null`。
+- 外部節點的 `id` 不可和 `nodes` 的 `id` 相同（兩者共用同一個命名空間）。JSON Schema 無法表達這條規則，解析端必須自行檢查並拒絕。
 - 接受新增欄位：解析時要忽略未知欄位。
 - `schema_version` 改變才代表不相容。後端必須同時支援目前版本和前一版。
 
@@ -593,7 +594,7 @@ targets:
 | `offline` | 連線失敗或逾時，或回應不是 2xx |
 | `stale` | 有回應，但 `evaluation_age_s` 超過 `evaluation_stale_after_s` |
 | `incompatible` | `schema_version` 不受支援 |
-| `invalid_response` | 回應不是 JSON、不符合契約，或本文超過 `max_response_bytes` |
+| `invalid_response` | 回應不是 JSON、不符合契約（含 `/topology` 的外部節點 `id` 和節點 `id` 重複），或本文超過 `max_response_bytes` |
 
 不是 `online` 時，保留上一次的架構讓畫面維持結構，但**所有節點（含外部節點）一律回傳 `gray`**，不能保留上一次的顏色，也不回傳舊狀態。每個節點的內容固定為：
 

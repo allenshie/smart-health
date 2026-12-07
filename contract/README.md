@@ -26,6 +26,7 @@
 - `evaluated_at` 為 `null` 時，`nodes` 必須為 `{}`、`recent_transitions` 必須為 `[]`。
 - `recent_transitions` 最多 50 筆，`from` 可為 `null`。
 - 外部節點（SPEC 1.9 新增，皆為非必要欄位）：`/topology` 頂層 `externals`（`{id, label, kind}`，`kind` 同 id 格式）與 `nodes[].externals`（id 陣列）；`/status` 頂層 `externals`（與 `nodes` 同結構的 map）。沒有外部節點的服務不輸出這些欄位，舊 fixtures 原樣有效。
+- 外部節點的 `id` 不可和 `nodes` 的 `id` 相同。JSON Schema 無法表達這條規則，解析端必須自行檢查並拒絕。
 - `recent_transitions[].scope`（非必要）：`node` 或 `external`；沒有 `scope` 視為 `node`。內部與外部的變化共用同一個清單（最多 50 筆）。
 - `evaluated_at` 為 `null` 時，`externals`（若有）必須為 `{}`。
 - `/status` 的 `ready_at`（SPEC 1.5 新增，非必要欄位）：時間字串或 `null`，`null` 代表還沒就緒；`wait_for_ready=False` 時等於 `started_at`。沒有這個欄位的 1.4 輸出仍然有效，`schema_version` 維持 `1`。

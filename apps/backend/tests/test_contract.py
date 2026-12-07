@@ -258,6 +258,14 @@ def test_relay_fixtures_parsed_with_externals():
     assert [t.scope for t in status.recent_transitions] == ["node", "external"]
 
 
+def test_topology_external_id_colliding_with_node_id_is_invalid():
+    doc = load_fixture("topology_relay.json")
+    doc["externals"][0]["id"] = doc["nodes"][0]["id"]
+    with pytest.raises(ContractError) as exc:
+        parse_topology(dumps(doc))
+    assert exc.value.code == "invalid_response"
+
+
 @pytest.mark.parametrize("name", ["topology_edge.json", "topology_api.json"])
 def test_old_topology_has_no_externals(name):
     topo = parse_topology(dumps(load_fixture(name)))

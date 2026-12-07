@@ -79,6 +79,13 @@ class TopologyDoc(_Model):
     nodes: list[TopologyNode]
     externals: list[ExternalDef] = []
 
+    @model_validator(mode="after")
+    def _external_ids_do_not_collide_with_node_ids(self) -> TopologyDoc:
+        clash = {e.id for e in self.externals} & {n.id for n in self.nodes}
+        if clash:
+            raise ValueError(f"externals 的 id 與 nodes 重複: {', '.join(sorted(clash))}")
+        return self
+
 
 class NodeStatus(_Model):
     state: State
