@@ -11,4 +11,4 @@ def test_version_matches_pyproject():
     # 3.10 沒有 tomllib，用 regex 讀 [project] 的 version
     match = re.search(r'^version = "([^"]+)"$', PYPROJECT.read_text(encoding="utf-8"), re.MULTILINE)
     assert match is not None
-    assert smart_health_record.__version__ == match.group(1) == "0.1.1"
+    assert smart_health_record.__version__ == match.group(1) == "0.2.0"

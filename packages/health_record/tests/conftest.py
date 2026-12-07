@@ -103,6 +103,27 @@ def build_edge(monitor, stream_sink=lambda: True, messaging=lambda: True):
     return monitor
 
 
+def build_relay(monitor, **api_kw):
+    """依 contract/fixtures/topology_relay.json 建立 relay 架構（規格 9.0 固定值）。"""
+    monitor.add_lane("main", "Main", sequential=True)
+    monitor.add_lane("delivery", "Delivery", parent="receive")
+    monitor.add_external("event-api", "Event API", kind="http", **api_kw)
+    monitor.add_external("mqtt", "MQTT broker", kind="mqtt", mode="connection")
+    monitor.add_node("receive", "Receive", "main")
+    monitor.add_node("publish", "Publish", "main", upstream=["receive"], externals=["mqtt"])
+    monitor.add_node("deliver", "Deliver", "delivery", upstream=["receive"],
+                     externals=["event-api"])
+    return monitor
+
+
+@pytest.fixture
+def relay(make):
+    """service relay、instance mock-relay 的監控器。"""
+    def factory(**kw):
+        return build_relay(make("mock-relay", service="relay", **kw))
+    return factory
+
+
 @pytest.fixture
 def edge_builder():
     return build_edge
@@ -127,11 +148,11 @@ def make(clock, wall, log):
     """建立監控器；teardown 一定停止執行緒。"""
     created = []
 
-    def factory(instance="inst", **kw):
+    def factory(instance="inst", service="edge", **kw):
         kw.setdefault("clock", clock)
         kw.setdefault("wall_clock", wall)
         kw.setdefault("logger", log)
-        m = HealthMonitor("edge", instance, **kw)
+        m = HealthMonitor(service, instance, **kw)
         created.append(m)
         return m
 

@@ -7,7 +7,7 @@ import json
 import math
 import re
 from dataclasses import dataclass
-from typing import Any, Dict, List, Mapping, Optional, Sequence, Tuple
+from typing import Any, Collection, Dict, List, Mapping, Optional, Sequence, Tuple
 
 from .schema import REASON_PATTERN, REASON_RE, SCHEMA_VERSION
 
@@ -35,6 +35,7 @@ class NodeSpec:
     startup_grace_s: float
     error_window_s: float
     stale_reason: str
+    externals: Tuple[str, ...] = ()  # 依宣告順序（規則 5a 的訊息順序）
 
 
 # ---- 單一欄位驗證（拋 ValueError） ----
@@ -106,12 +107,16 @@ def _find_cycle(edges: Mapping[str, Sequence[str]]) -> Optional[str]:
     return None
 
 
-def validate_graph(lanes: Mapping[str, LaneSpec], nodes: Mapping[str, NodeSpec]) -> None:
-    """檢查 upstream、parent 的存在性與循環。"""
+def validate_graph(lanes: Mapping[str, LaneSpec], nodes: Mapping[str, NodeSpec],
+                   externals: Collection[str] = ()) -> None:
+    """檢查 upstream、parent、externals 的存在性與循環。"""
     for node in nodes.values():
         for up in node.upstream:
             if up not in nodes:
                 raise ValueError(f"node {node.id} 的 upstream {up} 不存在")
+        for ext in node.externals:
+            if ext not in externals:
+                raise ValueError(f"node {node.id} 的 external {ext} 不存在")
     for lane in lanes.values():
         if lane.parent is not None and lane.parent not in nodes:
             raise ValueError(f"lane {lane.id} 的 parent {lane.parent} 不存在")
@@ -152,28 +157,42 @@ def topological_order(nodes: Mapping[str, NodeSpec]) -> List[str]:
     return order
 
 
-def topology_version(lanes: List[dict], nodes: List[dict]) -> str:
-    text = json.dumps({"lanes": lanes, "nodes": nodes}, sort_keys=True, separators=(",", ":"))
+def topology_version(lanes: List[dict], nodes: List[dict],
+                     externals: Optional[List[dict]] = None) -> str:
+    """文件中有的欄位（lanes、nodes，存在時加上 externals）的正規化 JSON 雜湊。"""
+    doc: Dict[str, Any] = {"lanes": lanes, "nodes": nodes}
+    if externals is not None:
+        doc["externals"] = externals
+    text = json.dumps(doc, sort_keys=True, separators=(",", ":"))
     return hashlib.sha256(text.encode("utf-8")).hexdigest()[:16]
 
 
 def build_topology(service: str, instance: str, lanes: Sequence[LaneSpec],
-                   nodes: Sequence[NodeSpec]) -> Dict[str, Any]:
+                   nodes: Sequence[NodeSpec], externals: Sequence[Any] = ()) -> Dict[str, Any]:
+    """externals 為具有 id、label、kind 屬性的物件；沒有時輸出與 SPEC 1.8 逐字相同。"""
     lane_list = [
         {"id": ln.id, "label": ln.label, "parent": ln.parent,
          "sequential": ln.sequential, "nodes": list(ln.nodes)}
         for ln in lanes
     ]
-    node_list = [
+    node_list: List[Dict[str, Any]] = [
         {"id": n.id, "label": n.label, "upstream": list(n.upstream),
          "dependencies": list(n.dependencies)}
         for n in nodes
     ]
-    return {
+    ext_list: Optional[List[dict]] = None
+    if externals:
+        ext_list = [{"id": e.id, "label": e.label, "kind": e.kind} for e in externals]
+        for entry, n in zip(node_list, nodes):
+            entry["externals"] = list(n.externals)
+    doc: Dict[str, Any] = {
         "schema_version": SCHEMA_VERSION,
         "service": service,
         "instance": instance,
-        "topology_version": topology_version(lane_list, node_list),
+        "topology_version": topology_version(lane_list, node_list, ext_list),
         "lanes": lane_list,
-        "nodes": node_list,
     }
+    if ext_list is not None:
+        doc["externals"] = ext_list
+    doc["nodes"] = node_list
+    return doc

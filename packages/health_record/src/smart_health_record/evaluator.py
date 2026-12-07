@@ -2,6 +2,7 @@
 
 時間皆為 monotonic 秒數；「超過」一律使用嚴格大於。
 """
+from types import MappingProxyType
 from typing import Collection, Dict, Iterable, Mapping, Optional, Sequence, Set, Tuple
 
 from .recorder import RecorderSnapshot
@@ -14,6 +15,12 @@ MSG_STUCK = "工作進行中超過時限"
 MSG_LANE_BLOCKED = "同一條循序 lane 有節點卡住"
 MSG_UPSTREAM = "上游尚未就緒"
 MSG_NEVER_SUCCEEDED = "從未有成功紀錄"
+
+_NO_EXTERNALS: Mapping[str, str] = MappingProxyType({})
+
+
+def external_unavailable_message(ids: Sequence[str]) -> str:
+    return f"外部 {'、'.join(ids)} 無法使用"
 
 
 def is_stuck(spec: NodeSpec, snapshot: RecorderSnapshot, now: float) -> bool:
@@ -61,8 +68,12 @@ def evaluate_node(
     dependencies: Mapping[str, Optional[bool]],
     upstream_states: Mapping[str, str],
     lane_blocked: bool,
+    external_states: Mapping[str, str] = _NO_EXTERNALS,
 ) -> Tuple[str, Optional[str], Optional[str]]:
-    """依規格書第 3 節由上往下判斷，回傳 (state, reason, message)。"""
+    """依規格書第 3 節由上往下判斷，回傳 (state, reason, message)。
+
+    external_states：同一輪外部節點的狀態（規則 5a）；只看 spec.externals 宣告的外部節點。
+    """
     if not enabled:  # 1
         return "disabled", "disabled", None
     if snapshot.fatal_reason is not None:  # 2
@@ -74,6 +85,9 @@ def evaluate_node(
     for name, value in dependencies.items():  # 5：只有 False 才算失敗，None 視同通過
         if value is False:
             return "unavailable", "dependency_unavailable", f"依賴 {name} 無法使用"
+    down = [e for e in spec.externals if external_states.get(e) == "unavailable"]
+    if down:  # 5a：依宣告順序列出
+        return "waiting", "external_unavailable", external_unavailable_message(down)
     if lane_blocked:  # 6
         return "waiting", "lane_blocked", MSG_LANE_BLOCKED
     if any(state not in _READY_STATES for state in upstream_states.values()):  # 7
@@ -100,8 +114,9 @@ def apply_rules(
     *,
     now: float,
     started_at: float,
+    external_states: Mapping[str, str] = _NO_EXTERNALS,
 ) -> Dict[str, Tuple[str, Optional[str], Optional[str]]]:
-    """依拓樸順序評估所有節點；上游使用同一輪的結果。"""
+    """依拓樸順序評估所有節點；上游與外部節點使用同一輪的結果。"""
     blockers = {
         n for n, spec in nodes.items()
         if blocks_lane(spec, snapshots[n], now=now, started_at=started_at, enabled=enabled[n])
@@ -114,6 +129,6 @@ def apply_rules(
             spec, snapshots[node_id], now=now, started_at=started_at,
             enabled=enabled[node_id], dependencies=dependencies[node_id],
             upstream_states={u: results[u][0] for u in spec.upstream},
-            lane_blocked=node_id in blocked,
+            lane_blocked=node_id in blocked, external_states=external_states,
         )
     return results
