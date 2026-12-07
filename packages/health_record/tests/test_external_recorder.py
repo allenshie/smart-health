@@ -261,3 +261,21 @@ def test_make_external_spec_rejects_bad_id_and_label():
 def test_make_external_spec_probe_recovers_frozen():
     s = make_external_spec("api", "API", kind="http", probe_recovers=["a_b", "c_d"])
     assert s.probe_recovers == frozenset({"a_b", "c_d"})
+
+
+def test_first_connect_after_initial_disconnect_is_not_a_reconnect(conn, clock):
+    from smart_health_record.external_rules import evaluate_external
+
+    conn.set_connected(False)
+    clock.advance(5)
+    conn.set_connected(True)
+    s = conn.snapshot()
+    assert s.reconnects == 0
+    assert s.last_failure_at == 1005.0  # 從紅燈恢復，失敗窗口照算
+    state = evaluate_external(conn_spec(), s, now=1010.0, started_at=1000.0)
+    assert state[0] == "degraded"
+    clock.advance(5)
+    conn.set_connected(False)
+    clock.advance(5)
+    conn.set_connected(True)
+    assert conn.snapshot().reconnects == 1

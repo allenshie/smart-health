@@ -7,15 +7,12 @@
 - 不做任何 I/O、不開執行緒；探測由整合端自己執行。
 """
 import logging
-import math
 import threading
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Callable, Collection, Mapping, Optional
 
-from .masking import mask_text
-from .recorder import INVALID_REASON, _safe_message
-from .schema import REASON_RE
+from .recording_common import RecorderBase, safe_message
 from .topology import check_id, check_non_negative, check_positive, check_reason_code
 
 MODE_REQUEST = "request"
@@ -92,10 +89,13 @@ _EMPTY = ExternalSnapshot(None, None, None, None, None, 0, True, None, None, 0,
                           MappingProxyType({}))
 
 
-class ExternalRecorder:
+class ExternalRecorder(RecorderBase):
+    _kind = "external"
+
     def __init__(self, spec: ExternalSpec, clock: Callable[[], float],
                  logger: logging.Logger) -> None:
         self._spec = spec
+        self._id = spec.id
         self._clock = clock
         self._logger = logger
         self._lock = threading.Lock()
@@ -110,26 +110,10 @@ class ExternalRecorder:
         self._connected: Optional[bool] = None
         self._disconnected_since: Optional[float] = None
         self._reconnects = 0
+        self._ever_connected = False
         self._metrics: dict = {}
 
     # ---- 內部工具 ----
-    def _warn_once(self, category: str, text: str) -> None:
-        """同類問題只記一次；log 不含呼叫端傳入的值，且在鎖外寫入。"""
-        try:
-            with self._lock:
-                if category in self._warned:
-                    return
-                self._warned.add(category)
-            self._logger.warning("external %s: %s", self._spec.id, text)
-        except Exception:
-            pass
-
-    def _valid_reason(self, reason: Any) -> str:
-        if isinstance(reason, str) and REASON_RE.fullmatch(reason):
-            return reason
-        self._warn_once("reason", "invalid reason code replaced by invalid_reason")
-        return INVALID_REASON
-
     def _wrong_mode(self, method: str) -> None:
         self._warn_once("mode", f"{method} ignored: not supported in {self._spec.mode} mode")
 
@@ -155,7 +139,7 @@ class ExternalRecorder:
                 self._wrong_mode("record_failure")
                 return
             code = self._valid_reason(reason)
-            text = _safe_message(message)
+            text = safe_message(message)
             now = self._clock()
             recovers = code in self._spec.probe_recovers
             with self._lock:
@@ -209,14 +193,16 @@ class ExternalRecorder:
                 now = self._clock()
                 with self._lock:
                     self._last_result_at = now
-                    if self._connected is False:  # 斷線後重連：此刻起算失敗窗口
-                        self._reconnects += 1
+                    if self._connected is False:  # 從斷線恢復：此刻起算失敗窗口
                         self._last_failure_at = now
+                        if self._ever_connected:  # 第一次連上不算重連
+                            self._reconnects += 1
                     self._connected = True
+                    self._ever_connected = True
                     self._disconnected_since = None
             else:
                 code = self._valid_reason(reason)
-                text = _safe_message(message)
+                text = safe_message(message)
                 now = self._clock()
                 with self._lock:
                     self._last_result_at = now
@@ -229,25 +215,6 @@ class ExternalRecorder:
             pass
 
     # ---- 共用 ----
-    def set_metric(self, name: str, value: Any) -> None:
-        try:
-            if not isinstance(name, str):
-                self._warn_once("metric_name", "metric ignored: name is not a string")
-                return
-            if isinstance(value, str):
-                value = mask_text(value)
-            elif value is None or isinstance(value, (bool, int)):
-                pass
-            elif isinstance(value, float) and math.isfinite(value):
-                pass
-            else:
-                self._warn_once("metric_type", "metric ignored: unsupported value type")
-                return
-            with self._lock:
-                self._metrics[name] = value
-        except Exception:
-            pass
-
     def snapshot(self) -> ExternalSnapshot:
         try:
             with self._lock:

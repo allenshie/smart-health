@@ -6,15 +6,12 @@
 - 只使用注入的 monotonic clock，不使用 wall clock。
 """
 import logging
-import math
 import threading
 from dataclasses import dataclass
 from types import MappingProxyType
 from typing import Any, Callable, Mapping, Optional
 
-from .masking import mask_text
-from .schema import REASON_RE
-INVALID_REASON = "invalid_reason"
+from .recording_common import RecorderBase, safe_message
 
 
 @dataclass(frozen=True)
@@ -32,17 +29,6 @@ class RecorderSnapshot:
 
 
 _EMPTY = RecorderSnapshot(None, None, None, None, None, None, None, MappingProxyType({}))
-
-
-def _safe_message(message: Any) -> Optional[str]:
-    """遮蔽並截斷訊息；任何失敗都回傳 None。"""
-    if message is None:
-        return None
-    try:
-        text = message if isinstance(message, str) else str(message)
-        return mask_text(text)
-    except Exception:
-        return None
 
 
 class _Tracker:
@@ -69,9 +55,11 @@ class _Tracker:
         return False  # 原例外原樣往外拋
 
 
-class NodeRecorder:
+class NodeRecorder(RecorderBase):
+    _kind = "node"
+
     def __init__(self, node_id: str, clock: Callable[[], float], logger: logging.Logger) -> None:
-        self._node_id = node_id
+        self._id = node_id
         self._clock = clock
         self._logger = logger
         self._lock = threading.Lock()
@@ -84,24 +72,6 @@ class NodeRecorder:
         self._fatal_reason: Optional[str] = None
         self._fatal_message: Optional[str] = None
         self._metrics: dict = {}
-
-    # ---- 內部工具 ----
-    def _warn_once(self, category: str, text: str) -> None:
-        """同一 recorder 同類問題只記一次；log 不含任何呼叫端傳入的值，且在鎖外寫入。"""
-        try:
-            with self._lock:
-                if category in self._warned:
-                    return
-                self._warned.add(category)
-            self._logger.warning("node %s: %s", self._node_id, text)
-        except Exception:
-            pass
-
-    def _valid_reason(self, reason: Any) -> str:
-        if isinstance(reason, str) and REASON_RE.fullmatch(reason):
-            return reason
-        self._warn_once("reason", "invalid reason code replaced by invalid_reason")
-        return INVALID_REASON
 
     # ---- 公開 API ----
     def record_start(self) -> None:
@@ -136,7 +106,7 @@ class NodeRecorder:
     def record_error(self, reason: str, message: Optional[str] = None) -> None:
         try:
             code = self._valid_reason(reason)
-            text = _safe_message(message)
+            text = safe_message(message)
             now = self._clock()
             with self._lock:
                 self._last_error_at = now
@@ -149,7 +119,7 @@ class NodeRecorder:
     def set_fatal(self, reason: str, message: Optional[str] = None) -> None:
         try:
             code = self._valid_reason(reason)
-            text = _safe_message(message)
+            text = safe_message(message)
             with self._lock:
                 self._fatal_reason = code
                 self._fatal_message = text
@@ -161,25 +131,6 @@ class NodeRecorder:
             with self._lock:
                 self._fatal_reason = None
                 self._fatal_message = None
-        except Exception:
-            pass
-
-    def set_metric(self, name: str, value: Any) -> None:
-        try:
-            if not isinstance(name, str):
-                self._warn_once("metric_name", "metric ignored: name is not a string")
-                return
-            if isinstance(value, str):
-                value = mask_text(value)
-            elif value is None or isinstance(value, (bool, int)):
-                pass
-            elif isinstance(value, float) and math.isfinite(value):
-                pass
-            else:
-                self._warn_once("metric_type", "metric ignored: unsupported value type")
-                return
-            with self._lock:
-                self._metrics[name] = value
         except Exception:
             pass
 
