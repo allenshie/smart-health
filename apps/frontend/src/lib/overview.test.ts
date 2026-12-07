@@ -1,9 +1,9 @@
 import { describe, expect, it } from "vitest";
 import type { Color, Connection, TargetSummary } from "../api/types";
-import { PAGE_SIZE, colorCounts, paginate, summaryColor, summaryText } from "./overview";
+import { PAGE_SIZE, colorCounts, lampColorOf, lampText, paginate, summaryColor, summaryText } from "./overview";
 
 function summary(connection: Connection, summary_color: Color, id = "t"): TargetSummary {
-  return { id, name: id, connection, summary_color, last_success_at: null };
+  return { id, name: id, connection, summary_color, internal_color: summary_color, external_color: null, last_success_at: null };
 }
 
 // SPEC §7.1 總覽的狀態文字表，每一列一個案例。
@@ -96,5 +96,25 @@ describe("paginate", () => {
   it("keeps exactly 48 items on 2 pages", () => {
     const many = Array.from({ length: 48 }, (_v, i) => i);
     expect(paginate(many, 3)).toEqual({ page: 2, pageCount: 2, items: many.slice(24) });
+  });
+});
+
+describe("lampText", () => {
+  it("uses the overview status words for online targets", () => {
+    expect(lampText("online", "green", false)).toBe("正常");
+    expect(lampText("online", "gray", false)).toBe("等待中");
+  });
+  it("uses connection text when not online and 未知 on backend failure", () => {
+    expect(lampText("stale", "green", false)).toBe("資料過舊");
+    expect(lampText("online", "green", true)).toBe("未知");
+  });
+});
+
+describe("lampColorOf", () => {
+  it("is gray when not online or on backend failure", () => {
+    expect(lampColorOf("online", "red", false)).toBe("red");
+    expect(lampColorOf("offline", "red", false)).toBe("gray");
+    expect(lampColorOf("online", "red", true)).toBe("gray");
+    expect(lampColorOf("online", "purple" as Color, false)).toBe("gray");
   });
 });

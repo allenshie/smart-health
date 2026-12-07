@@ -93,6 +93,8 @@ export function summaries(n: number, connection: Connection = "online", color: C
       name: `Service ${no}`,
       connection,
       summary_color: color,
+      internal_color: color,
+      external_color: null,
       last_success_at: "2026-11-06T02:32:15Z",
     };
   });

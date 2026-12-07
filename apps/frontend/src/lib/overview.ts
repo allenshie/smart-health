@@ -32,13 +32,24 @@ export function summaryColor(target: TargetSummary, backendError = false): Color
   return COLORS.includes(target.summary_color) ? target.summary_color : "gray";
 }
 
-/** 總體狀態文字（SPEC §7.1 的表）；後端請求失敗或不認得的值時為「未知」。 */
-export function summaryText(target: TargetSummary, backendError = false): string {
+/** 狀態文字（SPEC §7.1 的表）；後端請求失敗或不認得的值時為「未知」。 */
+export function lampText(connection: Connection, color: Color, backendError = false): string {
   if (backendError) return UNKNOWN;
-  if (target.connection === "online") {
-    return own(ONLINE_TEXT, target.summary_color) ? ONLINE_TEXT[target.summary_color] : UNKNOWN;
+  if (connection === "online") {
+    return own(ONLINE_TEXT, color) ? ONLINE_TEXT[color] : UNKNOWN;
   }
-  return own(CONNECTION_TEXT, target.connection) ? CONNECTION_TEXT[target.connection] : UNKNOWN;
+  return own(CONNECTION_TEXT, connection) ? CONNECTION_TEXT[connection] : UNKNOWN;
+}
+
+/** 小燈顏色：不是 online、後端請求失敗或不認得的值時為灰色。 */
+export function lampColorOf(connection: Connection, color: Color, backendError = false): Color {
+  if (backendError || connection !== "online") return "gray";
+  return COLORS.includes(color) ? color : "gray";
+}
+
+/** 總體狀態文字。 */
+export function summaryText(target: TargetSummary, backendError = false): string {
+  return lampText(target.connection, target.summary_color, backendError);
 }
 
 /** 依 summary_color 計數全部目標；不認得的顏色算灰色。 */

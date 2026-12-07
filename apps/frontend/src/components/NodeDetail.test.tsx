@@ -101,4 +101,12 @@ describe("NodeDetail", () => {
     expect(container.querySelector("img")).toBeNull();
     expect(container.querySelector("b, i, u, s")).toBeNull();
   });
+
+  it("renders a 種類 row only when kind is given", () => {
+    const node = nodeView();
+    const { rerender } = render(<NodeDetail id="mqtt" label="MQTT broker" node={node} kind="mqtt" />);
+    expect(field("種類")).toBe("mqtt");
+    rerender(<NodeDetail id="mqtt" label="MQTT broker" node={node} />);
+    expect(within(detailRegion()).queryByText("種類")).toBeNull();
+  });
 });

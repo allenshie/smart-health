@@ -3,6 +3,7 @@ import type { TargetDetail } from "../api/types";
 import { nodeLabels, topologyNodeIds } from "../lib/layout";
 import { nodeStatus } from "../lib/status";
 import { ConnectionBanner } from "./ConnectionBanner";
+import { ExternalSection } from "./ExternalSection";
 import { NodeDetail } from "./NodeDetail";
 import { TopologyView } from "./TopologyView";
 
@@ -20,8 +21,19 @@ export function TargetPanel({ detail, backendError }: TargetPanelProps) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
 
   const topology = detail.topology;
-  const ids = useMemo(() => (topology === null ? new Set<string>() : topologyNodeIds(topology)), [topology]);
-  const labels = useMemo(() => (topology === null ? new Map<string, string>() : nodeLabels(topology)), [topology]);
+  const externals = useMemo(() => topology?.externals ?? [], [topology]);
+  // 內部節點與外部節點共用同一個選取狀態（id 不會相撞，後端已擋）。
+  const ids = useMemo(() => {
+    const all = topology === null ? new Set<string>() : topologyNodeIds(topology);
+    for (const e of externals) all.add(e.id);
+    return all;
+  }, [topology, externals]);
+  const labels = useMemo(() => {
+    const all = topology === null ? new Map<string, string>() : nodeLabels(topology);
+    for (const e of externals) all.set(e.id, e.label);
+    return all;
+  }, [topology, externals]);
+  const selectedExternal = externals.find((e) => e.id === selectedId);
 
   // 節點從 topology 消失時清除選取（render 期間調整 state，React 會立即重新 render）。
   if (selectedId !== null && !ids.has(selectedId)) {
@@ -38,20 +50,37 @@ export function TargetPanel({ detail, backendError }: TargetPanelProps) {
       {topology === null ? (
         <p className="empty">尚未取得此服務的架構</p>
       ) : (
-        <TopologyView
-          topology={topology}
-          nodes={detail.nodes}
-          online={online}
-          backendError={backendError}
-          selectedId={selectedId}
-          onSelect={toggle}
-        />
+        <>
+          {externals.length > 0 && <h2 className="section-title">內部</h2>}
+          <TopologyView
+            topology={topology}
+            nodes={detail.nodes}
+            online={online}
+            backendError={backendError}
+            selectedId={selectedId}
+            onSelect={toggle}
+          />
+          {externals.length > 0 && (
+            <>
+              <h2 className="section-title">外部</h2>
+              <ExternalSection
+                externals={externals}
+                statuses={detail.externals ?? {}}
+                online={online}
+                backendError={backendError}
+                selectedId={selectedId}
+                onSelect={toggle}
+              />
+            </>
+          )}
+        </>
       )}
       {selectedId !== null && ids.has(selectedId) && (
         <NodeDetail
           id={selectedId}
           label={labels.get(selectedId) ?? selectedId}
-          node={nodeStatus(detail.nodes, selectedId)}
+          node={nodeStatus(selectedExternal === undefined ? detail.nodes : (detail.externals ?? {}), selectedId)}
+          kind={selectedExternal?.kind}
         />
       )}
     </>

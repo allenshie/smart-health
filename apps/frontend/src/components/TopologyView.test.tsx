@@ -10,6 +10,7 @@ const HTML = "<img src=x onerror=alert(1)>";
 const irregular: Topology = {
   service: "odd",
   instance: "odd-1",
+  externals: [],
   topology_version: "0000000000000000",
   lanes: [
     { id: "one", label: "One", parent: "nowhere", sequential: true, nodes: ["p", "q", "unlisted"] },
@@ -21,6 +22,7 @@ const irregular: Topology = {
     label: id === "s" ? `Node s ${HTML}` : `Node ${id}`,
     upstream: [],
     dependencies: [],
+    externals: [],
   })),
 };
 

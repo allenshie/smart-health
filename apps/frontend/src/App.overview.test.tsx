@@ -41,7 +41,7 @@ afterEach(() => {
 });
 
 function target(id: string, connection: Connection, color: Color, last: string | null = "2026-11-06T02:32:15Z"): TargetSummary {
-  return { id, name: `Name ${id}`, connection, summary_color: color, last_success_at: last };
+  return { id, name: `Name ${id}`, connection, summary_color: color, internal_color: color, external_color: null, last_success_at: last };
 }
 
 const text = (el: Element, selector: string) => el.querySelector(selector)?.textContent;
@@ -376,5 +376,81 @@ describe("總覽：卡片與統計列的顏色 class", () => {
     await advance(0);
     const items = [...screen.getByRole("list", { name: "統計" }).querySelectorAll("li")];
     expect(items.map((li) => li.className)).toEqual(COLORS_4.map((color) => `stat lamp-${color}`));
+  });
+});
+
+describe("總覽：內部／外部小燈", () => {
+  const lampsOf = (c: Element) => Array.from(c.querySelectorAll<HTMLElement>(".mini-lamp"));
+
+  it("shows two 10px lamps with labels, data-color and aria-label/title", async () => {
+    mockTargets.mockResolvedValue([
+      { ...target("a", "online", "red"), internal_color: "green", external_color: "red" },
+    ]);
+    render(<App />);
+    await advance(0);
+    const [inner, outer] = lampsOf(card("a"));
+    expect(inner.getAttribute("data-color")).toBe("green");
+    expect(outer.getAttribute("data-color")).toBe("red");
+    expect(inner.getAttribute("aria-label")).toBe("內部：正常");
+    expect(outer.getAttribute("aria-label")).toBe("外部：異常");
+    expect(outer.getAttribute("title")).toBe("外部：異常");
+    expect(card("a").textContent).toContain("內部");
+    expect(card("a").textContent).toContain("外部");
+    expect(inner.querySelector(".lamp-dot")).not.toBeNull();
+  });
+
+  it("uses 等待中 for gray lamps of an online target", async () => {
+    mockTargets.mockResolvedValue([
+      { ...target("a", "online", "gray"), internal_color: "yellow", external_color: "gray" },
+    ]);
+    render(<App />);
+    await advance(0);
+    const [inner, outer] = lampsOf(card("a"));
+    expect(inner.getAttribute("aria-label")).toBe("內部：注意");
+    expect(outer.getAttribute("aria-label")).toBe("外部：等待中");
+  });
+
+  it("grays both lamps when the target is not online", async () => {
+    mockTargets.mockResolvedValue([
+      { ...target("a", "offline", "gray"), internal_color: "green", external_color: "red" },
+    ]);
+    render(<App />);
+    await advance(0);
+    for (const l of lampsOf(card("a"))) expect(l.getAttribute("data-color")).toBe("gray");
+    expect(lampsOf(card("a"))[1].getAttribute("aria-label")).toBe("外部：無法連線");
+  });
+
+  it("grays both lamps with 未知 on backend failure", async () => {
+    mockTargets.mockResolvedValueOnce([
+      { ...target("a", "online", "red"), internal_color: "green", external_color: "red" },
+    ]);
+    render(<App />);
+    await advance(0);
+    mockTargets.mockRejectedValue(new TypeError("Failed to fetch"));
+    await advance(INTERVAL_MS);
+    const lamps = lampsOf(card("a"));
+    expect(lamps).toHaveLength(2);
+    for (const l of lamps) expect(l.getAttribute("data-color")).toBe("gray");
+    expect(lamps[0].getAttribute("aria-label")).toBe("內部：未知");
+    expect(lamps[1].getAttribute("aria-label")).toBe("外部：未知");
+  });
+
+  it("has no lamp row when external_color is null", async () => {
+    mockTargets.mockResolvedValue([target("a", "online", "green")]);
+    render(<App />);
+    await advance(0);
+    expect(card("a").querySelector(".card-lamps")).toBeNull();
+    expect(lampsOf(card("a"))).toHaveLength(0);
+  });
+
+  it("every card has the same min-height class", async () => {
+    mockTargets.mockResolvedValue([
+      target("a", "online", "green"),
+      { ...target("b", "online", "red"), internal_color: "green", external_color: "red" },
+    ]);
+    render(<App />);
+    await advance(0);
+    expect(card("a").className.split(" ")).toContain("target-card");
+    expect(card("b").className.split(" ")).toContain("target-card");
   });
 });

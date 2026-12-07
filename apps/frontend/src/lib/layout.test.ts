@@ -7,6 +7,7 @@ function topology(lanes: Lane[], nodeIds: string[] = []): TopologyView {
   return {
     service: "svc",
     instance: "svc-1",
+    externals: [],
     topology_version: "0000000000000000",
     lanes,
     nodes: nodeIds.map((id) => ({
@@ -14,6 +15,7 @@ function topology(lanes: Lane[], nodeIds: string[] = []): TopologyView {
       label: id.toUpperCase(),
       upstream: [],
       dependencies: [],
+      externals: [],
     })),
   };
 }

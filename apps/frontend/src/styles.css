@@ -162,7 +162,7 @@ body {
   flex-direction: column;
   gap: 4px;
   height: 100%;
-  min-height: 132px;
+  min-height: 156px;
   padding: 12px 14px;
   color: var(--fg);
   text-decoration: none;
@@ -521,4 +521,103 @@ body {
   margin: 0;
   padding: 0;
   list-style: none;
+}
+
+/* 服務畫面的內部／外部分區標題（只在有外部節點時出現）。 */
+.section-title {
+  margin: 12px 0 8px;
+  font-size: 1rem;
+}
+
+/* 外部卡片：格線自動分欄，卡片是按鈕。 */
+.external-cards {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.external-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  width: 100%;
+  height: 100%;
+  padding: 8px 12px;
+  font: inherit;
+  color: var(--fg);
+  text-align: left;
+  background: var(--panel);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  cursor: pointer;
+  min-width: 0;
+}
+
+.external-card:focus-visible {
+  outline: 2px solid #1a73e8;
+  outline-offset: 2px;
+}
+
+.external-card[aria-pressed="true"] {
+  border-color: var(--fg);
+  box-shadow: 0 0 0 1px var(--fg);
+}
+
+.external-head {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.external-state {
+  font-size: 0.8rem;
+  color: var(--muted);
+}
+
+/* 名稱最多兩行，完整名稱在 title。 */
+.external-label {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+  max-width: 100%;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.external-kind,
+.external-reason,
+.external-last-status {
+  max-width: 100%;
+  color: var(--muted);
+  font-size: 0.8rem;
+  overflow-wrap: anywhere;
+}
+
+.external-kind {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+}
+
+/* 總覽卡片的內部／外部小燈：10px。 */
+.card-lamps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px 12px;
+  font-size: 0.85rem;
+}
+
+.mini-lamp {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.mini-lamp .lamp-dot {
+  width: 10px;
+  height: 10px;
 }
