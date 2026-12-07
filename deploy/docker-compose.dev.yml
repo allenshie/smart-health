@@ -69,6 +69,16 @@ services:
               --host, 0.0.0.0, --port, "18081", --control-port, "19081",
               --tick-interval-s, "0.2", --startup-grace-s, "2"]
 
+  # relay 架構有外部節點（event-api、mqtt）：stale 3s、error window 3s、閒置探測每 1s，
+  # 讓「先黃後紅」與「黃後綠」都在數秒內收斂
+  mock-relay:
+    <<: *mock-service
+    command: [python, -m, mock_service, --profile, relay, --instance, mock-relay,
+              --host, 0.0.0.0, --port, "18081", --control-port, "19081",
+              --tick-interval-s, "0.2", --stuck-after-s, "1", --stale-after-s, "3",
+              --error-window-s, "3", --startup-grace-s, "30",
+              --probe-idle-s, "1", --failure-threshold, "3"]
+
   # hang 不回應 HTTP，改用 TCP 連線檢查
   raw-hang:
     <<: *mock-build

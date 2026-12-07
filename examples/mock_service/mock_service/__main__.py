@@ -1,4 +1,4 @@
-"""命令列入口：python -m mock_service --profile {edge,api} ..."""
+"""命令列入口：python -m mock_service --profile {edge,api,relay} ..."""
 import argparse
 import importlib
 import logging
@@ -11,7 +11,7 @@ from .settings import Settings
 
 def parse_args(argv=None) -> argparse.Namespace:
     p = argparse.ArgumentParser(prog="mock_service", description="smart_health 模擬服務")
-    p.add_argument("--profile", choices=["edge", "api"], required=True)
+    p.add_argument("--profile", choices=["edge", "api", "relay"], required=True)
     p.add_argument("--instance", required=True)
     p.add_argument("--host", default="127.0.0.1")
     p.add_argument("--port", type=int, required=True)
@@ -21,11 +21,17 @@ def parse_args(argv=None) -> argparse.Namespace:
     p.add_argument("--startup-grace-s", type=float, default=30.0)
     p.add_argument("--error-window-s", type=float, default=30.0)
     p.add_argument("--tick-interval-s", type=float, default=1.0)
+    p.add_argument("--probe-idle-s", type=float, default=2.0, help="relay：閒置探測間隔")
+    p.add_argument("--failure-threshold", type=int, default=3, help="relay：連續失敗幾次轉紅")
     args = p.parse_args(argv)
     if args.stuck_after_s >= args.stale_after_s:
         p.error("--stuck-after-s 必須小於 --stale-after-s")
     if args.port == args.control_port:
         p.error("--port 與 --control-port 不可相同")
+    if not args.probe_idle_s > 0:
+        p.error("--probe-idle-s 必須大於 0")
+    if args.failure_threshold < 1:
+        p.error("--failure-threshold 必須 >= 1")
     return args
 
 
@@ -42,7 +48,8 @@ def main(argv=None) -> int:
         instance=args.instance, host=args.host, port=args.port,
         stale_after_s=args.stale_after_s, stuck_after_s=args.stuck_after_s,
         startup_grace_s=args.startup_grace_s, error_window_s=args.error_window_s,
-        tick_interval_s=args.tick_interval_s)
+        tick_interval_s=args.tick_interval_s, probe_idle_s=args.probe_idle_s,
+        failure_threshold=args.failure_threshold)
 
     stop = threading.Event()
     for sig in (signal.SIGTERM, signal.SIGINT):

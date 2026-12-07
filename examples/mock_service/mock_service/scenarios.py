@@ -39,3 +39,24 @@ API_FATAL_NODE = {
     "job_runner_fatal": "job-runner",
 }
 API_DEPENDENCY_DOWN = {"database_down": "database", "cache_down": "cache"}
+
+# relay 情境（規格 8.8）：外部節點 event-api（HTTP，請求型）與 mqtt（連線型）
+RELAY_SCENARIOS = (
+    "normal", "api_unreachable", "api_idle_unreachable", "api_idle_recovered",
+    "api_rejected_idle", "api_rejected_probe_flap", "mqtt_down",
+)
+# 持續有事件要遞送的情境
+RELAY_TRAFFIC = frozenset({"normal", "api_unreachable", "mqtt_down"})
+# 進入情境時一次送出的事件數，之後沒有流量
+RELAY_BURST = {"api_idle_unreachable": 1, "api_rejected_idle": 3}
+# 事件送出失敗：情境 -> (reason, message, last_status)；不在表內的送出都成功（last_status 200）
+RELAY_SEND_FAILURE = {
+    "api_unreachable": ("api_unreachable", "connection timed out", "timeout"),
+    "api_idle_unreachable": ("api_unreachable", "connection timed out", "timeout"),
+    "api_rejected_idle": ("api_rejected", "HTTP 404", 404),
+}
+# 閒置探測一律失敗（api_unreachable）的情境；其他情境探測成功
+RELAY_PROBE_FAILS = frozenset({"api_unreachable", "api_idle_unreachable"})
+# 進入後只有下一次探測失敗、之後探測都成功的情境（補充 A）
+RELAY_PROBE_FLAP = "api_rejected_probe_flap"
+RELAY_MQTT_DOWN = frozenset({"mqtt_down"})

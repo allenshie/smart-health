@@ -14,6 +14,9 @@ targets:
   - id: mock-api
     name: Mock API
     base_url: http://mock-api:18081
+  - id: mock-relay
+    name: Mock Relay
+    base_url: http://mock-relay:18081
   - id: raw-hang
     name: Raw hang
     base_url: http://raw-hang:18090
