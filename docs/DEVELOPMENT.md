@@ -108,10 +108,12 @@ docker compose -f deploy/docker-compose.dev.yml down
 
 - 畫面以網址的 hash 區分：`#/` 是服務總覽（第 N 頁為 `#/?page=N`），`#/targets/<id>` 是服務畫面，例如 `http://127.0.0.1:18000/#/targets/mock-edge-b`。上一頁、下一頁、重新整理和書籤都能用。畫面的規格見 `docs/SPEC.md` §7.1。
 - 專案名稱固定為 `smart-health-dev`，網路為 `smart-health-dev_default`。
-- 包含 `health-app`、`mock-edge-a`、`mock-edge-b`、`mock-api` 與 7 個 `raw-*`（每個 raw_mock 模式一個）。每個 service 都有 healthcheck，`--wait` 會等到全部 healthy。
+- 包含 `health-app`、`mock-edge-a`、`mock-edge-b`、`mock-api`、`mock-relay` 與 7 個 `raw-*`（每個 raw_mock 模式一個）。每個 service 都有 healthcheck，`--wait` 會等到全部 healthy。
+- `mock-relay` 是有外部節點的 `relay` 架構（`docs/SPEC.md` §8.4），門檻調短：stale 3 秒、`error_window_s` 3 秒、閒置探測每 1 秒，情境切換後數秒內收斂。
 - 只有 `health-app` 發布 `127.0.0.1:18000`；模擬服務只在 compose 網路內可見。
 - 目標設定為 `config/targets.dev.yaml`（只含模擬服務位址，拉取間隔 1 秒、請求逾時 3 秒）。
 - 切換 edge 情境：`docker compose -f deploy/docker-compose.dev.yml exec mock-edge-b python -c "import urllib.request as u; print(u.urlopen(u.Request('http://127.0.0.1:19081/scenario', data=b'{\"name\": \"camera_down\"}', method='POST')).read())"`。
+- 切換 relay 情境（例如 `mqtt_down`，回到 `normal` 同樣做法）：`docker compose -f deploy/docker-compose.dev.yml exec mock-relay python -c "import urllib.request as u; print(u.urlopen(u.Request('http://127.0.0.1:19081/scenario', data=b'{\"name\": \"mqtt_down\"}', method='POST')).read())"`。
 - 本機 docker 沒有 buildx 時，compose v2.24.5 仍可用 Docker Engine 內建的 BuildKit 建置；`docker build` 則會使用 legacy builder 並顯示棄用警告，兩者都能建置成功。legacy builder 沒有 `BUILDPLATFORM`，前端階段固定用 `linux/amd64`，所以 arm64 主機不能用 legacy builder 建置（見 `docs/DEPLOY.md` 4.2）。
 
 ## 5. 端對端測試（e2e）
@@ -129,10 +131,16 @@ docker compose -f deploy/docker-compose.dev.yml down
 - 從 `e2e/package.json` 讀出 `@playwright/test` 的確切版本，組出 `mcr.microsoft.com/playwright:v<版本>-noble`，兩者一定一致。
 - 用 `docker run --rm` 加入 `smart-health-dev_default` 網路，在容器內 `npm ci && npx playwright test`，`baseURL` 為 `http://health-app:8000`。
 - 以目前使用者的 uid/gid 執行，`HOME` 與 npm cache 放在容器的 `/tmp`，不產生 root 擁有的檔案。
+- 停止與恢復 `mock-edge-a` 時，以 compose 專案名稱 `smart-health-dev` 找到它的容器。dev compose 用其他專案名稱啟動（`docker compose -p <名稱>`）時，網路與專案名稱都不同，要設定兩個環境變數：
+
+  ```bash
+  SMART_HEALTH_E2E_NETWORK=<名稱>_default SMART_HEALTH_E2E_PROJECT=<名稱> e2e/run.sh
+  ```
+
 - 掛載 `/var/run/docker.sock` 並加入 socket 的群組，讓測試透過 Docker Engine API 停止與恢復 `mock-edge-a`。**只在本機或用完即丟的測試環境執行；共用主機與自架 runner 不要掛載 Docker socket。** e2e 不在 CI 執行。
 - 只掛載 `e2e/` 與 `docs/screenshots/`（以 `E2E_SCREENSHOT_DIR` 傳入），容器內讀不到 `.env`、`config/targets.yaml` 等其他檔案。
-- 情境切換透過 mock 的控制接口（`POST /scenario`）；情境測試用 `mock-edge-b`，停止與恢復用 `mock-edge-a`。
-- 截圖輸出到 `docs/screenshots/`（`overview`、`normal`、`camera_down`、`offline`、`mock-api`、`mobile`、`mobile_overview`），以 `animations: "disabled"` 截取靜態畫面，光點流動不會出現在截圖中。
+- 情境切換透過 mock 的控制接口（`POST /scenario`）；情境測試用 `mock-edge-b`，外部節點用 `mock-relay`，停止與恢復用 `mock-edge-a`。
+- 截圖輸出到 `docs/screenshots/`（`overview`、`normal`、`camera_down`、`offline`、`mock-api`、`relay`、`mobile`、`mobile_overview`），以 `animations: "disabled"` 截取靜態畫面，光點流動不會出現在截圖中。
 
 測試內容：
 
@@ -144,6 +152,7 @@ docker compose -f deploy/docker-compose.dev.yml down
 | `navigation.spec.ts` | 總覽 → 卡片 → 服務 → 回到總覽、直接開啟服務網址、找不到服務 |
 | `responsive.spec.ts` | 寬度 360px 時總覽與服務畫面都不水平捲動 |
 | `visual.spec.ts` | 發光燈號、卡片淡色底、回到總覽圖示、光點流動的條件，以及 reduced motion 與 640px 以下不流動 |
+| `externals.spec.ts` | `mock-relay` 的外部節點：SPEC §8.4 的 9 個情境、內部／外部兩區、跨區選取與詳細面板、總覽小燈的實際顏色、總覽卡片同高、寬度 360px 不水平捲動；沒有外部節點的服務畫面不變 |
 
 ## 6. 從原始碼建置正式映像檔
 

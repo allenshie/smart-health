@@ -1,7 +1,7 @@
 # smart_health 規格書
 
 - **狀態：** 定稿
-- **版本：** 1.8（2026-11-12）
+- **版本：** 1.9（2026-12-07）
 
 各版本的變更見 [CHANGELOG.md](../CHANGELOG.md)。
 
@@ -39,8 +39,9 @@ Health App 掛掉不能影響被監控服務，只會看不到燈號。
 | Service | 一種服務，例如 `edge` |
 | Instance | 服務的一個實體，例如 `CamA-northbound-1` |
 | Lane | 邏輯執行線。**不等於實際執行緒數量**，只呈現專案想讓人看到的架構 |
-| Node | 有獨立燈號的工作單位，屬於一條 lane |
+| Node | 有獨立燈號的工作單位，屬於一條 lane。和外部節點對照時稱為**內部節點** |
 | Sequential lane | lane 內節點依序執行，一個卡住其他也無法前進 |
+| External（外部節點） | 跨出本程式邊界的依賴，例如 HTTP API、MQTT broker、相機串流、資料庫。從呼叫端記錄「本服務能不能使用它」，對方不需要導入 smart_health。不屬於 lane，沒有上游，不畫箭頭 |
 
 ### 2.1 記錄與評估分離
 
@@ -59,6 +60,18 @@ Health App 掛掉不能影響被監控服務，只會看不到燈號。
 HTTP 執行緒 /status ◀── 讀取快取結果 ┘
 ```
 
+外部節點也一樣：呼叫外部 server 的執行緒把結果記到 `ExternalRecorder`，由評估執行緒判斷狀態（第 3.2 節）。
+
+### 2.3 外部節點
+
+- **模式（`mode`）：** `request`（請求型，預設）或 `connection`（連線型）。由參數明示，不從呼叫的方法推斷，因為兩者的寬限期規則不同（第 3.2 節規則 3）。
+  - 請求型：每次呼叫有一個結果，例如 HTTP API。
+  - 連線型：長連線，只有連上和斷線，例如 MQTT broker。
+- **`kind`：** 自由字串，格式同 id（`^[a-z][a-z0-9_-]*$`），建議值 `http`、`mqtt`、`rtsp`、`db`。只用來顯示。
+- **id 命名空間：** 外部節點和內部節點的 id 共用同一個命名空間，不能重複。這樣 `recent_transitions` 的 `node` 欄位和前端的選取都不會混淆。
+- **只呈現連不連得上：** 外部節點不判斷 stuck、stale、上游、lane。我方執行緒卡住或死掉，由內部節點呈現（`stuck_after_s`、`set_fatal`）。所以常見的寫法是一個內部工作節點加一個外部節點，例如 `deliver` 記錄我方有沒有在送，`event-api` 記錄對方能不能用（第 8.4 節）。
+- 內部節點以 `externals` 宣告用到哪些外部節點。外部節點 `unavailable` 時，這些內部節點為 `waiting`（第 3 節規則 5a）。
+
 ### 2.2 狀態
 
 只有 5 種，燈號顏色由後端依此對應（前端不重複實作）：
@@ -68,7 +81,7 @@ HTTP 執行緒 /status ◀── 讀取快取結果 ┘
 | `ok` | 正常產出 | `green` |
 | `degraded` | 仍有產出，但有異常 | `yellow` |
 | `unavailable` | 應該產出但沒有產出 | `red` |
-| `waiting` | 啟動中或上游沒有產出，節點本身沒有已知故障 | `gray` |
+| `waiting` | 啟動中、上游沒有產出，或用到的外部節點無法使用，節點本身沒有已知故障 | `gray` |
 | `disabled` | 設定上已關閉 | `gray` |
 
 共通原則：
@@ -78,7 +91,7 @@ HTTP 執行緒 /status ◀── 讀取快取結果 ┘
 
 ## 3. 評估規則
 
-由上往下，符合第一條就回傳。`stale_after_s` 等欄位定義見第 5 節。尚未就緒時改用第 3.1 節的規則。
+本節是內部節點的規則，外部節點的規則見第 3.2 節。由上往下，符合第一條就回傳。`stale_after_s` 等欄位定義見第 5 節。尚未就緒時改用第 3.1 節的規則。
 
 | # | 條件 | 狀態 | `reason` |
 |---|---|---|---|
@@ -87,6 +100,7 @@ HTTP 執行緒 /status ◀── 讀取快取結果 ┘
 | 3 | 從未成功，且未超過 `startup_grace_s` | `waiting` | `starting` |
 | 4 | 工作進行中超過 `stuck_after_s` | `unavailable` | `stuck` |
 | 5 | 任一 dependency 為 false | `unavailable` | `dependency_unavailable` |
+| 5a | `externals` 中任一外部節點為 `unavailable` | `waiting` | `external_unavailable` |
 | 6 | 同一條 sequential lane 有其他節點符合第 4 條 | `waiting` | `lane_blocked` |
 | 7 | 任一上游不是 `ok`、`degraded` | `waiting` | `upstream_not_ready` |
 | 8 | 從未成功，且有設定 `stale_after_s` | `unavailable` | `never_succeeded` |
@@ -101,10 +115,19 @@ HTTP 執行緒 /status ◀── 讀取快取結果 ┘
 - `startup_grace_s` 從就緒時刻開始計算（見第 3.1 節）。`wait_for_ready=False`（預設）時，就緒時刻就是 `HealthMonitor.start()`，`/status` 的 `started_at` 也是這個時間。
 - 規則 9 的 `message` 固定為 `已 N 秒沒有成功紀錄`，N 取整數秒；規則 3、6、7、8 也使用函式庫內建的固定文字。
 - dependency 的 `message` 要指出是哪個依賴，例如 `依賴 messaging 無法使用`。
+- 規則 5a 的 `message` 要指出是哪個外部節點，例如 `外部 mqtt 無法使用`；多個時依 `externals` 的宣告順序列出，例如 `外部 mqtt、event-api 無法使用`。
+  - 外部節點為 `degraded`、`disabled`、`waiting` 時不影響內部節點。
+  - stale（規則 8、9）排在 5a 後面，所以被外部節點擋住的節點不會另外轉紅。
+  - 下游節點看到上游為 `waiting`，照規則 7 顯示 `upstream_not_ready`。
+  - 規則 5 的 dependency callable 照舊保留，兩者可以並用。
+- 每輪先評估外部節點（第 3.2 節），再依拓樸順序評估內部節點。規則 5a 使用同一輪外部節點的結果。
 - 上游的判斷使用同一輪評估的結果，節點依拓樸順序評估。
 - 所有時間差使用 monotonic clock，不受系統時間調整影響。對外的時間字串使用含時區的 ISO 8601。
 
-已知限制（本版不處理）：節點在 sequential lane 中拋例外時，同一輪後面的節點不會執行，可能因 stale 顯示 `unavailable`。
+已知限制（本版不處理）：
+
+- 節點在 sequential lane 中拋例外時，同一輪後面的節點不會執行，可能因 stale 顯示 `unavailable`。
+- 被外部節點擋住（規則 5a）的節點如果有設定 `stale_after_s`，擋住期間通常沒有成功紀錄。外部節點恢復後、這個節點下一次成功之前，可能短暫依規則 9 顯示 `unavailable`。
 
 ### 3.1 等待就緒（`wait_for_ready`）
 
@@ -124,8 +147,9 @@ HTTP 執行緒 /status ◀── 讀取快取結果 ┘
 
 - `message` 使用固定文字 `服務啟動中，尚未就緒`。不沿用規則 3 的文字，因為就緒前可能已經有成功紀錄。
 - **就緒之前不呼叫 `enabled` 和 `dependencies` 的 callable**，因為它們可能引用還沒初始化的物件。
-- 不判定 stuck、stale、`never_succeeded`、上游、lane、錯誤視窗。
+- 不判定 stuck、stale、`never_succeeded`、上游、lane、錯誤視窗，也不套用規則 5a。
 - `NodeRecorder` 的所有方法照常接受呼叫並保存紀錄，業務執行緒不需要知道目前是否已就緒。
+- 外部節點不受 `wait_for_ready` 影響，就緒之前也照第 3.2 節評估（見該節）。
 
 **就緒之後**套用第 3 節的規則。`wait_for_ready=True` 時再加上一條原則：**時間相關的判斷一律從就緒時刻起算**，也就是取「事件時間」和「就緒時刻」中較晚的一個。
 
@@ -141,18 +165,101 @@ HTTP 執行緒 /status ◀── 讀取快取結果 ┘
 - 規則 9 的 `已 N 秒沒有成功紀錄`，N 也從較晚的那個時間起算。
 - **`wait_for_ready=False` 時完全沿用 1.4 的公式，不取較晚時間。** `add_node()` 在 `start()` 前就回傳 recorder，事件可能早於 `start()`，既有行為依賴這點。
 
+### 3.2 外部節點的評估規則
+
+外部節點（第 2.3 節）依序套用以下規則，符合第一條就回傳。參數見第 5.1 節的 `add_external()`。
+
+| # | 條件 | 狀態 | `reason` | `message` |
+|---|---|---|---|---|
+| 1 | `enabled` 為 false | `disabled` | `disabled` | `null` |
+| 2 | 還沒有任何結果，且 `start()` 後未超過 `startup_grace_s` | `waiting` | `starting` | `啟動中，尚未有結果` |
+| 3 | 連線型：還沒有任何結果（已超過寬限期） | `unavailable` | `never_connected` | `從未連上` |
+| 4 | 請求型：連續失敗 ≥ `failure_threshold` | `unavailable` | 最近一次失敗的 reason | `連續 N 次失敗：<最近一次的 message>`；沒有 message 時 `連續 N 次失敗` |
+| 5 | 連線型：目前斷線 | `unavailable` | 斷線時給的 reason，預設 `disconnected` | 斷線時給的 message |
+| 6 | 最近一次失敗在 `error_window_s` 內 | `degraded` | 最近一次失敗的 reason | 最近一次失敗的 message |
+| 7 | 其他 | `ok` | `null` | `null` |
+
+- **結果：** 請求型是 `record_success`、`record_failure`、`record_probe_success`；連線型是 `set_connected`（連上或斷線都算）。
+- **連續失敗次數：** `record_failure` 加 1；`record_success` 歸 0；`record_probe_success` 的規則見第 3.3 節。
+- **連線型的失敗時間：** 重新連上的時刻（斷線結束）。所以重新連上後 `degraded` `error_window_s` 秒，再轉 `ok`。
+- 請求型超過寬限期仍沒有結果時，依規則 7 為 `ok`（閒置正常）。連線型則依規則 3 為 `unavailable`：長連線應該一直連著，從沒連上就是問題。
+- 「未超過」「在 `error_window_s` 內」都包含剛好等於的時刻。
+- **不判斷** stuck、stale、上游、lane。
+- **不受 `wait_for_ready` 影響：** 就緒之前也照上表評估，寬限期一律從 `start()` 起算。外部節點的事實只來自 recorder，不會碰到未初始化的物件；載入模型期間 broker 掛了也該看得到。因此 `enabled` 只接受 bool，不接受 callable。
+- 外部節點的狀態改變和內部節點一樣更新 `since`、寫 log、記一筆變化（`scope` 為 `external`，第 4.3 節）。
+
+**自動產生的 metrics：** 整合端用 `set_metric` 設同名的值時，以自動值為準。
+
+| 模式 | metric | 意義 |
+|---|---|---|
+| 請求型 | `consecutive_failures` | 目前的連續失敗次數 |
+| 請求型 | `last_success_age_s` | 距離最後一次**實際請求**成功的秒數（探測成功不算）；從未成功為 `null` |
+| 連線型 | `reconnects` | 斷線後再連上的次數（第一次連上不算） |
+| 連線型 | `disconnected_for_s` | 目前斷線了幾秒；連線中或從未斷線為 `null` |
+
+建議整合端另外設 `last_status`（例如 `404`、`timeout`）與 `elapsed_ms`。前端的外部卡片會顯示 `last_status`（第 7.1 節）。
+
+**建議的 reason 代碼**（寫在導入指南，函式庫不強制）：
+
+| reason | 用途 |
+|---|---|
+| `api_unreachable` | 連不上或逾時 |
+| `api_rejected` | 對方拒絕請求（HTTP 4xx） |
+| `api_server_error` | 對方錯誤（HTTP 5xx） |
+| `delivery_error` | 本方的問題，例如資料無法序列化 |
+| `disconnected` | 連線型斷線（`set_connected(False)` 的預設值） |
+
+### 3.3 閒置探測
+
+只靠實際請求的結果判斷時，沒有流量就看不到變化：對方掛了但幾個小時沒有事件，燈號仍是綠的；轉紅後不再有流量，就一直紅到下一個請求。請求型外部節點可以設定 `probe_idle_s`，由整合端在閒置時主動檢查對方（探測）。
+
+1. **計時：** 用「最後一筆結果」的時間計時，**不是**「最後一次成功」的時間。最後一筆結果包含實際請求的成功、失敗，以及探測的成功、失敗。
+   - 一直有實際請求時不需要探測，不論成功或失敗，那些結果本身就會更新燈號。
+   - 超過 `probe_idle_s` 沒有任何結果就探測，**包括已經轉紅之後**。這樣不再有流量時，仍能發現對方恢復。
+2. **`next_probe_in_s()`：** `probe_idle_s` 為 `None` 或連線型時回 `None`；還沒有任何結果時回 `0`（立刻探測，寬限期內就會有結果）；否則回 `max(0, 最後一筆結果的時間 + probe_idle_s − now)`。
+3. **探測失敗：** 整合端呼叫 `record_failure`，和實際請求的失敗相同，累加連續失敗次數。
+4. **探測成功：** 整合端呼叫 `record_probe_success`。它重新計時，但不算實際請求成功（`last_success_age_s` 不變）。只有在**目前這串連續失敗的每一次 reason 都屬於 `probe_recovers`**（預設 `("api_unreachable",)`）時，連續失敗次數才歸 0；否則不變。探測成功只能解除「連不上」這類失敗：
+
+   | 這串失敗的 reason | 探測成功時 | 原因 |
+   |---|---|---|
+   | 都是 `api_unreachable` | 恢復 | 網路和 server 都通了 |
+   | 含 `api_rejected` | **不恢復**，等實際請求成功 | server 活著，是我們的請求被拒絕 |
+   | 含 `api_server_error` | **不恢復** | 健康檢查正常，不代表寫入功能正常 |
+   | 含 `delivery_error` | **不恢復** | 本方的問題 |
+
+   - 目的：避免 POST 一直失敗、健康檢查卻是 200 時，燈號在紅綠之間來回跳。
+   - 例：3 次 `api_rejected`（`unavailable`）→ 探測失敗 `api_unreachable` → 探測成功。這串失敗含 `api_rejected`，**不歸 0，仍是 `unavailable`**；reason 顯示最近一次的 `api_unreachable`。要等實際請求成功才歸 0。
+5. **有實際請求時，以實際請求的結果為準。** 探測只補沒有結果的空白期。
+6. **不搶資源：** 函式庫不做任何 I/O、不開執行緒。探測由整合端在自己的工作執行緒做，和實際請求共用同一個執行緒，佇列有東西時先送佇列。
+7. **探測打在別人的 server 上：** 間隔要長、逾時要短；健康檢查的路徑要和對方確認，例如 `/healthz`。
+
+例子（`probe_idle_s=30`、`failure_threshold=3`、`error_window_s=30`）：
+
+| 時間 | 結果 | 狀態 |
+|---|---|---|
+| 0 s | 實際送出，連不上 | `degraded`（連續 1 次） |
+| 30 s | 探測失敗 | `degraded`（連續 2 次） |
+| 60 s | 探測失敗 | `unavailable`，`api_unreachable`（連續 3 次） |
+| 90 s | 探測成功 | 連續失敗歸 0。最近一次失敗（60 s）還在 `error_window_s` 內，所以是 `degraded`；超過後轉 `ok` |
+
 ## 4. 通用契約（`schema_version: 1`）
 
 契約文件和 JSON Schema 放在 `contract/`，範例放在 `contract/fixtures/`。函式庫和後端都必須以它們做測試。
 
 ### 4.1 共通規則
 
-- `id` 格式：`^[a-z][a-z0-9_-]*$`。套用在 `service`，以及 lane、node、dependency、target 的 id。
+- `id` 格式：`^[a-z][a-z0-9_-]*$`。套用在 `service`，以及 lane、node、external、dependency、target 的 id，和外部節點的 `kind`。
 - `instance` 不套用 `id` 格式，只要求是非空字串。
 - `reason` 格式：`^[a-z][a-z0-9_]*$`，是固定代碼，不含動態內容。
 - `message` 是遮蔽過的人類可讀文字，最多 200 字元，可為 `null`。
 - 接受新增欄位：解析時要忽略未知欄位。
 - `schema_version` 改變才代表不相容。後端必須同時支援目前版本和前一版。
+
+**外部節點的欄位（1.9 新增）：** `schema_version` 維持 1，新欄位在 JSON Schema 中都是非必要欄位。
+
+- **沒有外部節點的服務不輸出這些欄位：** `/topology` 不輸出頂層 `externals` 和 `nodes[].externals`，`/status` 不輸出 `externals`，`recent_transitions` 不輸出 `scope`。這類服務的輸出和 1.8 逐字相同，`topology_version` 也不變，舊 fixtures 原樣有效。
+- **有外部節點時：** 每個節點都輸出 `externals`（沒有就是 `[]`），每筆變化都輸出 `scope`。
+- **舊後端（Health App 0.3.0）讀有外部節點的服務：** 未知欄位忽略；外部節點的變化因為 id 不在 `nodes` 中而略過。畫面看不到外部節點，但不會出錯。
 
 ### 4.2 `GET /topology`
 
@@ -180,8 +287,23 @@ HTTP 執行緒 /status ◀── 讀取快取結果 ┘
 - `lanes[].parent` 是節點 id，代表這條 lane 從該節點分出；可以巢狀。`null` 表示頂層 lane。
 - `lanes[].nodes` 的順序就是畫面上的箭頭順序。
 - `upstream` 是判斷依據，不畫成箭頭，因為執行順序和資料依賴不一定相同。例如 `publish` 排在 `stream` 後面執行，但資料上游是 `infer`。
-- `topology_version` 是 `lanes`、`nodes` 正規化 JSON（`sort_keys=True`、無空白）的 SHA-256 前 16 個十六進位字元。
+- `topology_version` 是文件中**有的**欄位，即 `lanes`、`nodes`，加上存在時的 `externals`，其正規化 JSON（`sort_keys=True`、無空白）的 SHA-256 前 16 個十六進位字元。沒有外部節點的文件不含 `externals`，版本值和 1.8 相同。
 - 被關閉的節點也要列出，畫面結構才會固定。
+
+有外部節點時（`relay`，第 8.4 節；完整內容見 `contract/fixtures/topology_relay.json`）：
+
+```json
+{
+  "externals": [{"id": "event-api", "label": "Event API", "kind": "http"},
+                {"id": "mqtt", "label": "MQTT broker", "kind": "mqtt"}],
+  "nodes": [{"id": "receive", "label": "Receive", "upstream": [], "dependencies": [], "externals": []},
+            {"id": "publish", "label": "Publish", "upstream": ["receive"],
+             "dependencies": [], "externals": ["mqtt"]}]
+}
+```
+
+- `externals` 依宣告順序列出外部節點的 `id`、`label`、`kind`。外部節點不屬於 lane，所以不會出現在 `lanes[].nodes`。
+- `nodes[].externals` 是這個節點用到的外部節點 id（第 3 節規則 5a），必須存在於頂層 `externals`。
 
 ### 4.3 `GET /status`
 
@@ -218,9 +340,28 @@ HTTP 執行緒 /status ◀── 讀取快取結果 ┘
 - `metrics` 的值只能是數字、字串、布林或 `null`。
 - `ready_at`（1.5 新增）：就緒時刻，含時區的 ISO 8601 字串或 `null`；`null` 代表還沒就緒。`wait_for_ready=False` 時等於 `started_at`。這是新增欄位，`schema_version` 維持 1，JSON Schema 中為非必要欄位，1.4 函式庫的輸出仍然有效。後端與前端不使用這個欄位。
 
+有外部節點時（完整內容見 `contract/fixtures/status_relay_mqtt_down.json`）：
+
+```json
+{
+  "externals": {
+    "mqtt": {"state": "unavailable", "reason": "disconnected", "message": null,
+             "since": "2026-11-05T10:41:07.512+08:00",
+             "metrics": {"reconnects": 2, "disconnected_for_s": 12.5}}
+  },
+  "recent_transitions": [
+    {"node": "mqtt", "scope": "external", "from": "ok", "to": "unavailable",
+     "reason": "disconnected", "at": "2026-11-05T10:41:07.512+08:00"}
+  ]
+}
+```
+
+- `externals` 和 `nodes` 的結構相同，以外部節點 id 為鍵。
+- `recent_transitions[].scope` 為 `node` 或 `external`。解析端遇到沒有 `scope` 的紀錄時視為 `node`。內部和外部的變化共用同一個清單，最多 50 筆。
+
 **第一輪評估完成前：** 回 HTTP 200，內容符合 schema，範例見 `contract/fixtures/status_before_first_evaluation.json`：
 
-- `evaluated_at` 為 `null`，`nodes` 為 `{}`，`recent_transitions` 為 `[]`。
+- `evaluated_at` 為 `null`，`nodes` 為 `{}`，`recent_transitions` 為 `[]`；有外部節點時 `externals` 也是 `{}`。
 - `ready_at` 依上一段的規則輸出，同樣包含在回應中。
 - `started_at` 已有值，`evaluation_age_s` 從 `start()` 起算。如果第一輪被阻塞，這個值會持續增加，後端因此判定為 `stale`。
 
@@ -245,7 +386,7 @@ HTTP 執行緒 /status ◀── 讀取快取結果 ┘
 
 ## 5. 函式庫 `smart-health-record`
 
-- PyPI 名稱 `smart-health-record`，匯入名稱 `smart_health_record`，目前 `0.1.1`。
+- PyPI 名稱 `smart-health-record`，匯入名稱 `smart_health_record`，目前 `0.2.0`。
 - MIT 授權（`packages/health_record/LICENSE`）。wheel 和 sdist 都包含 `LICENSE`，METADATA 有 `License-Expression: MIT`；作者只寫名稱，不寫 email。
 - sdist 只包含 `src/`、`README.md`、`LICENSE`、`pyproject.toml`（以及建置產生的 `PKG-INFO`）。測試需要 repo 的 `contract/`，只在 repo 中執行。
 - `requires-python = ">=3.10"`。**執行時只用標準函式庫，不綁任何框架**。
@@ -274,7 +415,18 @@ class HealthMonitor:
                  stuck_after_s: float | None = None,
                  startup_grace_s: float = 30.0,
                  error_window_s: float = 30.0,
-                 stale_reason: str = "stale_success") -> NodeRecorder: ...
+                 stale_reason: str = "stale_success",
+                 externals: Sequence[str] = ()) -> NodeRecorder: ...
+
+    def add_external(self, external_id: str, label: str, *, kind: str,
+                     mode: str = "request",          # "request" | "connection"
+                     enabled: bool = True,
+                     failure_threshold: int = 3,     # 只用於 request，>= 1
+                     error_window_s: float = 30.0,
+                     startup_grace_s: float = 30.0,
+                     probe_idle_s: float | None = None,   # 只用於 request；None 不探測，> 0
+                     probe_recovers: Collection[str] = ("api_unreachable",),
+                     ) -> ExternalRecorder: ...
 
     def start(self) -> None: ...          # 驗證架構並啟動評估執行緒，可重複呼叫
     def stop(self) -> None: ...           # 可重複呼叫
@@ -283,6 +435,7 @@ class HealthMonitor:
     def status(self) -> dict: ...         # start() 前拋 RuntimeError
     def mark_ready(self) -> None: ...     # 宣告已就緒（第 3.1 節）；start() 前拋 RuntimeError
     def recorder(self, node_id: str) -> NodeRecorder: ...  # 依 id 取得 add_node() 回傳的同一個物件；不存在時拋 KeyError
+    def external(self, external_id: str) -> ExternalRecorder: ...  # 依 id 取得 add_external() 回傳的同一個物件；規則同 recorder()
 
 
 class NodeRecorder:
@@ -296,6 +449,19 @@ class NodeRecorder:
     def track(self) -> ContextManager[None]: ...
 
 
+class ExternalRecorder:
+    # 請求型
+    def record_success(self) -> None: ...
+    def record_failure(self, reason: str, message: str | None = None) -> None: ...
+    def record_probe_success(self) -> None: ...
+    def next_probe_in_s(self) -> float | None: ...
+    # 連線型
+    def set_connected(self, connected: bool, reason: str = "disconnected",
+                      message: str | None = None) -> None: ...   # reason、message 只在 False 時使用
+    # 共用
+    def set_metric(self, name: str, value: float | int | str | bool | None) -> None: ...
+
+
 class StatusServer:
     def __init__(self, monitor: HealthMonitor, *, port: int, host: str = "127.0.0.1") -> None: ...
     def start(self) -> None: ...
@@ -307,13 +473,24 @@ class StatusServer:
 def mask_text(text: str) -> str: ...
 ```
 
-`smart_health_record/__init__.py` 只公開以上 4 個名稱，以及 `__version__`。
+`smart_health_record/__init__.py` 只公開以上 5 個名稱，以及 `__version__`。`ExternalRecorder` 由 `add_external()` 回傳，不需自行建立。
+
+- `add_node(externals=)`：這個節點用到的外部節點 id（第 3 節規則 5a），依宣告順序。
+- `add_external()` 的 `enabled` 只接受 bool（第 3.2 節）。`failure_threshold`、`probe_idle_s`、`probe_recovers` 只用於請求型。
 
 ### 5.2 行為要求
 
 **啟動階段（設定錯誤要立即拋 `ValueError`）**
 
 下列情況由 `add_lane`、`add_node` 或 `start()` 拋出：id 重複或格式錯誤、lane 不存在、upstream 或 `parent` 指向不存在的節點、upstream 形成循環、`parent` 形成循環、`start()` 後再新增 lane 或節點、數值參數為負。
+
+外部節點另外由 `add_external` 或 `start()` 拋出：
+
+- id 格式錯誤、和其他外部節點或內部節點的 id 重複（反過來，`add_node` 的 id 和外部節點重複也拋出）。
+- `kind` 格式錯誤；`mode` 不是 `request`、`connection`；`enabled` 不是 bool。
+- 數值不合法：`failure_threshold` 不是 ≥ 1 的整數；`error_window_s`、`startup_grace_s` 為負；`probe_idle_s` 不是 `None` 也不大於 0；`probe_recovers` 是單一字串或含格式錯誤的 reason。
+- `add_node(externals=)` 指向不存在的外部節點（`start()` 時檢查，同 upstream）。
+- `start()` 後再新增外部節點。
 
 **執行階段（`NodeRecorder` 的方法絕對不能讓例外跑進業務執行緒）**
 
@@ -324,6 +501,14 @@ def mask_text(text: str) -> str: ...
   - 跳過不算成功，所以不會讓 stale 重新計時；節點持續跳過時，最後仍會依規則 9 判定為 stale（前提是上游正常）。這樣上游斷線時，下游不會因為「有在執行」而顯示綠燈。
   - 沒有進行中的工作時呼叫，不做任何事。
 - `track()` 進入時 `record_start`；正常結束時 `record_success`；發生例外時 `record_error("exception", <例外訊息>)`，然後**原樣往外拋**。
+
+**執行階段（`ExternalRecorder`，1.9 新增）**
+
+- 和 `NodeRecorder` 一樣，方法不讓例外跑進業務執行緒；`reason` 格式錯誤時改用 `invalid_reason` 並記一次警告；`message` 與字串型指標值遮蔽（第 4.4 節）。
+- 在錯的模式呼叫時忽略並記一次警告，例如連線型呼叫 `record_failure`、請求型呼叫 `set_connected`。
+- `next_probe_in_s()` 的規則見第 3.3 節。
+- 不做任何 I/O、不開執行緒；探測由整合端執行。
+- `external(external_id)` 的規則和 `recorder()` 相同：回傳同一個物件，任何時候都可以呼叫，不存在或不是字串時拋 `KeyError`。
 
 **就緒（`mark_ready()`）**
 
@@ -347,7 +532,7 @@ def mask_text(text: str) -> str: ...
 - `dependencies`、`enabled` 的 callable 在評估執行緒呼叫，就緒之前不呼叫。專案必須提供不阻塞的 callable，這點要寫進文件。
 - callable 拋例外時，dependency 視為 `None`、`enabled` 視為 `True`，同一個 callable 連續失敗只記一次警告。
 - 評估本身拋例外時，記錄後繼續下一輪，不能讓執行緒結束。
-- 狀態改變時寫 log：進入 `unavailable` 用 WARNING，其他用 INFO。
+- 狀態改變時寫 log：進入 `unavailable` 用 WARNING，其他用 INFO。內部節點寫 `node <id>: <from> -> <to> (reason=...)`，外部節點寫 `external <id>: <from> -> <to> (reason=...)`。
 
 **HTTP server**
 
@@ -367,6 +552,7 @@ def mask_text(text: str) -> str: ...
 - 不做 I/O，不產生大量物件。
 - 單次平均低於 20 微秒。以 `benchmarks/bench_recorder.py` 量測，不放進 CI 判定。
 - `bench_recorder.py` 同時量測 `record_skip`，耗時要和 `record_success` 同一量級。
+- `ExternalRecorder` 的 `record_success`、`record_failure` 也可能在主迴圈呼叫，同樣只寫時間戳與計數。`bench_recorder.py` 同時量測 `ExternalRecorder.record_success`，要求相同。
 
 ## 6. 後端
 
@@ -394,6 +580,7 @@ targets:
 - 每個目標一個獨立的 async 工作，**慢或掛掉的目標不能影響其他目標**。
 - 先取 `/topology`，之後定期取 `/status`。
 - `/status` 的 `topology_version` 改變，或 `started_at` 改變（服務重啟）時，重新取 `/topology`。
+- 解析外部節點的欄位（第 4 節）時，缺少的欄位使用預設值：`/topology` 的 `externals`、`nodes[].externals` 為 `[]`，`/status` 的 `externals` 為 `{}`，`recent_transitions[].scope` 為 `node`。所以沒有外部節點的服務照舊解析。
 - 不跟隨重新導向。
 - 回應本文超過 `max_response_bytes` 時立即停止讀取，不把整份內容讀入記憶體，本輪判為 `invalid_response`。`Content-Length` 已超過上限時不讀取本文。`request_timeout_s` 涵蓋包含讀取本文在內的整個請求。
 
@@ -408,7 +595,7 @@ targets:
 | `incompatible` | `schema_version` 不受支援 |
 | `invalid_response` | 回應不是 JSON、不符合契約，或本文超過 `max_response_bytes` |
 
-不是 `online` 時，保留上一次的架構讓畫面維持結構，但**所有節點一律回傳 `gray`**，不能保留上一次的顏色，也不回傳舊狀態。每個節點的內容固定為：
+不是 `online` 時，保留上一次的架構讓畫面維持結構，但**所有節點（含外部節點）一律回傳 `gray`**，不能保留上一次的顏色，也不回傳舊狀態。每個節點的內容固定為：
 
 | 欄位 | 值 |
 |---|---|
@@ -417,7 +604,7 @@ targets:
 | `reason` | 連線代碼，也就是 `connection` 的值 |
 | `color` | `gray` |
 
-狀態和架構不一致時：
+狀態和架構不一致時（外部節點的規則相同，以架構的 `externals` 與狀態的 `externals` 比對）：
 
 - 架構有、狀態沒有的節點：`state`、`message`、`since` 為 `null`，`metrics` 為 `{}`，`color` 為 `gray`，`reason` 為 `status_missing`。第一輪評估前 `nodes` 為 `{}`，所以此時連線為 `online`，所有節點都是這個結果。
 - 狀態有、架構沒有的節點：忽略並記 log。
@@ -427,16 +614,20 @@ targets:
 | 端點 | 內容 |
 |---|---|
 | `GET /api/config` | `{"poll_interval_s": 5}` |
-| `GET /api/targets` | 目標清單：`id`、`name`、`connection`、`summary_color`、`last_success_at` |
-| `GET /api/targets/{id}` | 目標資訊，加上 `topology` 和帶 `color` 的節點狀態 |
-| `GET /api/targets/{id}/transitions?limit=` | 由新到舊的狀態變化，`limit` 預設 50，超過 `history_limit` 時壓到上限，小於 1 回 422 |
+| `GET /api/targets` | 目標清單：`id`、`name`、`connection`、`summary_color`、`internal_color`、`external_color`、`last_success_at` |
+| `GET /api/targets/{id}` | 目標資訊，加上 `topology` 和帶 `color` 的節點狀態（`nodes`）與外部節點狀態（`externals`） |
+| `GET /api/targets/{id}/transitions?limit=` | 由新到舊的狀態變化，每筆有 `scope`（`node` 或 `external`）；`limit` 預設 50，超過 `history_limit` 時壓到上限，小於 1 回 422 |
 | `GET /healthz` | 後端自身狀態 |
 | `GET /` 等 | 前端靜態檔案 |
 
-- `summary_color`：不是 `online` 時為 `gray`；否則依序取 `red` > `yellow` > `green` > `gray` 中最嚴重且存在的顏色。
+- `summary_color`：不是 `online` 時為 `gray`；否則依序取 `red` > `yellow` > `green` > `gray` 中最嚴重且存在的顏色。看全部節點，包括外部節點。
+- `internal_color`：算法同 `summary_color`，只看內部節點。
+- `external_color`：算法同 `summary_color`，只看外部節點；架構沒有外部節點（或還沒有架構）時為 `null`。
+- `GET /api/targets/{id}` 的 `topology` 帶 `externals`（`[]` 表示沒有）與 `nodes[].externals`。`externals` 是 `{id: 節點狀態}`，規則和 `nodes` 完全相同（第 6.1 節）。
+- 沒有外部節點的服務：既有欄位的值都不變，`external_color` 為 `null`，`externals` 為 `{}`。
 - 找不到目標時回 404。
 - 回應**不包含 `base_url`** 和原始錯誤字串，錯誤以 `connection` 代碼呈現。
-- 記憶體內保留狀態變化，依 `(node, at, to)` 去重，每個目標最多 `history_limit` 筆。後端重啟就會消失。
+- 記憶體內保留狀態變化，依 `(scope, node, at, to)` 去重，每個目標最多 `history_limit` 筆。後端重啟就會消失。`scope` 為 `node` 時以架構的 `nodes`、為 `external` 時以架構的 `externals` 判斷是不是已知的 id，不認得的略過。
 - 被監控服務回傳的內容視為不可信資料，只驗證後轉傳。
 
 ## 7. 前端
@@ -485,6 +676,7 @@ targets:
   - 名稱：最多顯示兩行，超過的部分用省略號，完整名稱放在 `title`。
   - 狀態文字（下表）：顏色不能是唯一線索。
   - 連線代碼與時間：`online` 顯示「最後更新 HH:MM:SS」；其他顯示「最後成功 HH:MM:SS」，從未成功時顯示「尚未取得」。
+  - 內部／外部小燈：`external_color` 不是 `null` 時，多一列兩個 10px 的小燈，文字為「內部」「外部」，顏色取 `internal_color`、`external_color`。每個小燈有 `title` 與 `aria-label`，例如「外部：異常」，狀態文字同下表（以小燈的顏色代替 `summary_color`）。不是 `online` 或後端請求失敗時兩個小燈都轉灰。`external_color` 為 `null` 時不顯示這一列。
 
   | `connection` | `summary_color` | 狀態文字 |
   |---|---|---|
@@ -499,7 +691,7 @@ targets:
   | `invalid_response` | — | 回應無效 |
 
 - **卡片是連結**（`<a href="#/targets/<id>">`），可以用鍵盤操作，也可以在新分頁開啟。
-- **尺寸固定：** 卡片的最小寬度與高度固定，每列張數依視窗寬度自動調整（`repeat(auto-fill, minmax(220px, 1fr))`），不縮小卡片來塞更多。
+- **尺寸固定：** 卡片的最小寬度與高度固定，每列張數依視窗寬度自動調整（`repeat(auto-fill, minmax(220px, 1fr))`），不縮小卡片來塞更多。最小高度要容納內部／外部小燈這一列，所以有沒有小燈的卡片都同高。
 - **分頁：**
   - 每頁 24 個。目標不超過 24 個時不顯示分頁列。
   - 分頁列有「上一頁」「下一頁」和「第 N / M 頁（共 K 個服務）」，頁碼寫在 hash（第 1 頁為 `#/`）。
@@ -520,6 +712,24 @@ MAIN     [G] ingest --> [G] infer --> [G] stream --> [G] publish
 BG       [G] ingest-worker            [G] stream-output
 ```
 
+架構有外部節點時，分成「內部」「外部」兩區（`relay`，第 8.4 節）：
+
+```text
+內部
+MAIN       [G] receive --> [-] publish
+                |
+                v
+DELIVERY   [G] deliver
+
+外部
+┌──────────────────┐ ┌──────────────────┐
+│ [G] ok           │ │ [R] unavailable  │
+│ Event API        │ │ MQTT broker      │
+│ http             │ │ mqtt             │
+│ last_status = 200│ │ disconnected     │
+└──────────────────┘ └──────────────────┘
+```
+
 點擊節點後顯示：
 
 ```text
@@ -534,6 +744,14 @@ ingest-worker
 - **頂端：** 「回到總覽」圖示連結（見「視覺」）、服務名稱、總體燈號與狀態文字（同總覽的狀態文字表），以及最後更新時間。
 - **回到總覽：** 回到這次瀏覽中最後看過的總覽頁；直接開啟服務網址時回到第 1 頁。
 - 服務畫面只輪詢 `/api/targets/{id}`。
+- **內部與外部：** 架構有外部節點時分成兩區，標題為「內部」「外部」。內部區就是原本的架構圖；外部區在下方。沒有外部節點時不顯示區塊標題，DOM 和 1.8 相同。
+- **外部卡片：** 格線 `repeat(auto-fill, minmax(200px, 1fr))`，每張卡片是 `<button aria-pressed>`，點擊選取或取消，和內部節點共用同一個選取狀態。內容依序為：
+  - 燈號（14px 發光燈號）與狀態文字；
+  - `label`（最多兩行，完整名稱放在 `title`）與 `kind`；
+  - `reason`（不是 `null` 時）；
+  - `metrics.last_status`（有這個指標時，格式同「數值格式」）。
+  - 不是 `online` 或後端請求失敗時燈號轉灰、狀態文字「未知」，同內部節點。
+- **詳細面板：** 外部節點沿用同一個面板，多一列「種類：http」。內部節點被外部節點擋住時（第 3 節規則 5a），「說明」就是函式庫的 message，例如 `外部 mqtt 無法使用`，已指出是哪個外部節點。
 - **找不到服務**（404，或 id 不符合格式）：顯示「找不到服務 `<id>`」和同一個「回到總覽」圖示連結，並照常輪詢；目標之後加回設定時，畫面自動恢復。
 
 #### 數值格式
@@ -563,7 +781,7 @@ ingest-worker
 | 紅 | `radial-gradient(circle at 35% 30%, #ffd0cb 0, #ff4d3d 40%, #c5221f 85%)` | `0 0 5px 1px rgba(255,77,61,.45)` |
 | 灰 | `radial-gradient(circle at 35% 30%, #eceef1 0, #bfc5cc 60%, #9aa0a6 100%)` | `inset 0 1px 2px rgba(0,0,0,.22)`（沒有光暈） |
 
-尺寸：節點燈號與卡片 14px，統計列 12px，服務畫面頂端 18px。
+尺寸：節點燈號、總覽卡片與外部卡片 14px，統計列 12px，總覽卡片的內部／外部小燈 10px，服務畫面頂端 18px。
 
 **總覽卡片的底色：** 依 `summary_color`（後端請求失敗時為灰）。不加左側色邊；hover、focus 的樣式不變。文字（`--fg`、`--muted`）在這些底色上的對比都在 4.5:1 以上。
 
@@ -578,7 +796,7 @@ ingest-worker
 
 **主迴圈的光點流動：**
 
-- **範圍：** 服務畫面中每一條 `sequential` 且有 2 個以上節點的 lane（含巢狀的）各自判斷；非 sequential 的 lane 不流動。不寫死 lane 或節點名稱。上層 lane 流動不影響子 lane。
+- **範圍：** 服務畫面中每一條 `sequential` 且有 2 個以上節點的 lane（含巢狀的）各自判斷；非 sequential 的 lane 不流動。不寫死 lane 或節點名稱。上層 lane 流動不影響子 lane。外部區不流動，外部節點的顏色也不影響流動的條件。
 - **條件（每次輪詢後重新判斷）：** 目標是 `online`、後端請求沒有失敗、而且這條 lane 的每個節點顏色都是綠。任一條件不成立時停止，燈號維持靜態的發光樣式。lane 元素的 `data-flowing` 為 `"true"` 或 `"false"`，依上述條件判斷。
 - **箭頭：** 相鄰節點之間是寬 40px 的線條加箭頭：線 2px `#c5cbd3`，右端是同色三角形；元素保留 `lane-arrow` class 與 `aria-hidden="true"`。
 - **順序與時間：** 以 0.32 秒為一格，依序為「節點 1、箭頭 1、節點 2、箭頭 2……最後一個節點」，接著停頓 3 格，然後重來。n 個節點時一輪為 `(2n + 2) × 0.32` 秒；第 k 個節點延遲 `2(k − 1) × 0.32` 秒，第 k 個箭頭延遲 `(2k − 1) × 0.32` 秒。例如 4 個節點一輪 3.20 秒，第 3 個節點延遲 1.28 秒。
@@ -593,7 +811,7 @@ ingest-worker
 1. **由 `/topology` 動態產生，不寫死任何節點名稱**。要支援任意 lane 數量、每條任意節點數、巢狀 lane，並用不同架構的模擬服務驗證。
 2. 燈號顏色不能是唯一線索，還要有狀態文字或圖示，讓色弱使用者也能分辨。`state` 為 `null` 時顯示「未知」。
 3. 不是 `online` 時，顯示橫幅和最後成功時間，例如「無法連線到此服務，最後更新 10:32:15」，所有燈號轉灰。
-4. 更新後保留目前選取的節點和詳細面板；節點不存在或切換到其他服務時才關閉。
+4. 更新後保留目前選取的節點和詳細面板；節點不存在或切換到其他服務時才關閉。外部節點相同：選取的外部節點從架構消失時關閉面板。
 5. 前後端連線失敗時也要顯示錯誤並繼續重試，不能白畫面；總覽與服務畫面的燈號都轉灰並顯示「未知」。
 6. 所有來自被監控服務的文字都以純文字呈現，不使用 `dangerouslySetInnerHTML`。
 7. 寬度 360px 時總覽與服務畫面都不能水平捲動，架構圖可在自己的區域內捲動。
@@ -609,6 +827,8 @@ ingest-worker
 python -m mock_service --profile edge --instance mock-edge-a --host 0.0.0.0 \
   --port 18081 --control-port 19081
 ```
+
+`--profile` 為 `edge`、`api` 或 `relay`（第 8.4 節）。
 
 控制接口：`POST /scenario {"name": "camera_down"}`、`GET /scenario`。模擬執行緒以真實的呼叫方式操作 recorder。
 
@@ -667,6 +887,42 @@ python -m mock_service --profile edge --instance mock-edge-a --host 0.0.0.0 \
 
 `raw_mock` 不使用函式庫，才能回傳不符合契約的內容。
 
+### 8.4 `relay` 模擬架構（外部節點）
+
+`--profile relay` 模擬「接收事件，經 HTTP API 與 MQTT 送出」的服務，用來驗證外部節點（第 2.3、3.2、3.3 節）。`edge`、`api` 沒有外部節點，維持不變，用來驗證沒有外部節點的服務畫面不變。
+
+| 項目 | 內容 |
+|---|---|
+| lane `main`（sequential） | `receive`（有 `stale_after_s`）→ `publish`（上游 `receive`，`externals=["mqtt"]`，有 `stale_after_s`） |
+| lane `delivery`（`parent` 為 `receive`） | `deliver`（上游 `receive`，`externals=["event-api"]`，`stale_after_s=None`） |
+| 外部 `event-api`「Event API」 | `kind="http"`，請求型，`failure_threshold` 預設 3，設定 `probe_idle_s` |
+| 外部 `mqtt`「MQTT broker」 | `kind="mqtt"`，連線型 |
+
+- 註冊順序為 lane → 外部節點 → 節點。`service` 為 `relay`；架構和 `contract/fixtures/topology_relay.json` 相同。
+- 模擬執行緒以整合端的真實用法操作函式庫：
+  - 遞送執行緒用 `queue.get(timeout=event_api.next_probe_in_s())` 等待：有事件就「送出」，逾時就「探測」。不打真的 HTTP，結果依情境產生。送出前後由 `deliver` 記錄 start、success，結果另外記到 `event-api`；`event-api` 的 `last_status` 只反映實際送出的結果。
+  - MQTT 執行緒依情境呼叫 `set_connected()`，相當於 client 的連線 callback。斷線期間 `publish` 以 `record_skip()` 記錄。
+- 命令列參數 `--probe-idle-s`（預設 2 秒，必須大於 0）、`--failure-threshold`（預設 3，必須 ≥ 1）只用於 `relay`，讓測試不用等太久。
+
+必須通過的情境（`G`／`Y`／`R`／灰，同第 8.2 節）：
+
+| 情境（或切換） | `receive` | `publish` | `deliver` | `event-api` | `mqtt` |
+|---|---|---|---|---|---|
+| `normal` | G | G | G | G | G |
+| `api_unreachable`：有流量，送出都連不上 | G | G | 灰 | 先 Y 後 R（`api_unreachable`） | G |
+| `api_idle_unreachable`：送 1 筆連不上後沒有流量，探測都失敗 | G | G | 灰 | 先 Y 後 R（靠探測轉紅） | G |
+| `api_idle_unreachable` → `api_idle_recovered`：沒有流量，探測成功 | G | G | G | Y 後 G | G |
+| `api_rejected_idle`：送 3 筆 HTTP 404 後沒有流量，探測成功 | G | G | 灰 | R（`api_rejected`，探測成功也不恢復） | G |
+| `api_rejected_idle` → `api_rejected_probe_flap`：下一次探測連不上，之後探測都成功 | G | G | 灰 | 仍是 R（reason 變 `api_unreachable`，不恢復） | G |
+| `api_rejected_idle` → `normal`：實際送出成功 | G | G | G | Y 後 G | G |
+| `mqtt_down` | G | 灰（`external_unavailable`） | G | G | R（`disconnected`） |
+| `mqtt_down` → `normal` | G | G | G | G | Y 後 G |
+
+- `deliver`、`publish` 的灰都是規則 5a 的 `external_unavailable`。
+- `api_rejected_probe_flap`：驗證第 3.3 節的混合 reason。這串失敗含 `api_rejected`，所以之後的探測成功不會恢復。
+- 「→」表示先切到前一個情境，收斂後再切換。
+- `docker-compose.dev.yml` 有 `mock-relay`，`config/targets.dev.yaml` 有對應的目標。契約另有 fixtures `topology_relay.json`、`status_relay_mqtt_down.json`。
+
 ## 9. Repo 結構
 
 ```text
@@ -683,7 +939,7 @@ smart_health/
 │   ├── backend/                   # FastAPI
 │   └── frontend/                  # React + Vite
 ├── examples/
-│   ├── mock_service/              # 使用函式庫的模擬服務
+│   ├── mock_service/              # 使用函式庫的模擬服務（edge、api、relay）
 │   └── raw_mock/                  # 不符合契約的模擬服務
 ├── e2e/                           # Playwright 端對端測試
 ├── config/
@@ -724,7 +980,7 @@ smart_health/
 7. `smart-health-record` 的 wheel 安裝在只有標準函式庫的 Python 3.10 虛擬環境中可以正常運作。
 8. `bench_recorder.py` 的量測結果符合第 5.3 節。
 9. 文件完整：README、契約文件、函式庫導入指南、部署說明。
-10. 導入指南要說明 callable 不能阻塞、port 由專案指定、`message` 會被遮蔽，並列出遮蔽的已知限制。
+10. 導入指南要說明 callable 不能阻塞、port 由專案指定、`message` 會被遮蔽，並列出遮蔽的已知限制；外部節點要說明「內部工作節點＋外部節點」的導入模式、閒置探測的寫法與注意事項。
 11. 前端網址：第 7.1 節 hash 表的每一種情況、上一頁、下一頁、重新整理後停在同一畫面，都有單元測試。
 12. 總覽：狀態文字表的每一列、統計列以全部目標計數、卡片是連結、後端失敗時轉灰並顯示「未知」，都有單元測試。
 13. 分頁：以 30 個目標驗證每頁 24 個、頁碼不合法、目標減少時的頁碼；24 個以下不顯示分頁列。
@@ -736,3 +992,9 @@ smart_health/
 19. 回到總覽：是 `<a>`、有 `aria-label` 與 `title`、沒有可見文字、`href` 規則不變，找不到服務的畫面也有（單元測試）。
 20. 光點流動：全綠時 `data-flowing="true"`；任一節點非綠、不是 `online`、後端失敗、非 sequential、只有 1 個節點時為 `"false"`，條件改變後跟著切換；一輪時間與各元素延遲依節點數計算；連續兩次輪詢後燈號與箭頭仍是同一個 DOM 元素（單元測試）。
 21. e2e：reduced motion 與寬度 360px 時燈號與光點的 `animation-name` 為 `none`；正常情境 `data-flowing="true"`，斷相機情境為 `"false"`。截圖以 `animations: "disabled"` 產生。
+22. 契約：新 schema 通過新、舊 fixtures；`topology_version` 算法對新、舊 fixtures 都成立。
+23. 函式庫：第 3.2 節（含連線型、計時）、第 3.3 節（含探測恢復的限制、混合 reason 的失敗串不被探測恢復）、第 3 節規則 5a、第 5 節的外部節點 API 每條規則都有假時鐘的單元測試；沒有外部節點時輸出和 0.1.1 逐字相同（測試比對）。
+24. 後端：有、沒有 `externals` 的目標；`internal_color`、`external_color`、`summary_color`；外部節點的灰燈規則；`scope` 去重。
+25. 前端單元測試：兩區顯示、沒有外部節點時 DOM 不變、外部卡片的內容、選取與詳細面板（含跨區切換、外部節點消失時關閉）、總覽小燈（有、沒有、後端失敗）。
+26. 第 8.4 節的每個情境都在函式庫層（模擬服務測試）與端對端層驗證；第 8.2、8.3 節的情境照舊通過。e2e 也確認小燈的實際顏色、總覽卡片同高，以及 `mock-relay` 在寬度 360px 時不水平捲動。
+27. 全新 clone、全新 venv 依 CI 步驟全部重跑通過；前端在 `node:22.22.0` 容器內執行。
