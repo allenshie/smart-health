@@ -491,6 +491,7 @@ def mask_text(text: str) -> str: ...
 - `kind` 格式錯誤；`mode` 不是 `request`、`connection`；`enabled` 不是 bool。
 - 數值不合法：`failure_threshold` 不是 ≥ 1 的整數；`error_window_s`、`startup_grace_s` 為負；`probe_idle_s` 不是 `None` 也不大於 0；`probe_recovers` 是單一字串或含格式錯誤的 reason。
 - `add_node(externals=)` 指向不存在的外部節點（`start()` 時檢查，同 upstream）。
+- `add_node(externals=)` 內有重複的 id（`upstream` 的行為不變）。
 - `start()` 後再新增外部節點。
 
 **執行階段（`NodeRecorder` 的方法絕對不能讓例外跑進業務執行緒）**

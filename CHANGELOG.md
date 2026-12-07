@@ -16,7 +16,7 @@
   - 請求型連續失敗 ≥ `failure_threshold` 為 `unavailable`；連線型斷線或從未連上為 `unavailable`；`error_window_s` 內有失敗為 `degraded`。
   - 不判斷 stuck、stale、上游、lane；不受 `wait_for_ready` 影響，寬限期從 `start()` 起算。
   - 自動產生 metrics：請求型 `consecutive_failures`、`last_success_age_s`，連線型 `reconnects`、`disconnected_for_s`。
-  - id 和內部節點共用命名空間，重複時拋 `ValueError`。
+  - id 和內部節點共用命名空間，重複時拋 `ValueError`；同一個節點的 `externals` 內有重複的 id 也拋 `ValueError`。
 - **閒置探測**（§3.3）：請求型設定 `probe_idle_s` 後，整合端依 `next_probe_in_s()` 在閒置時探測，以 `record_probe_success()`、`record_failure()` 記錄結果。
   - 計時用最後一筆結果（實際請求或探測、成功或失敗），轉紅之後照樣探測。
   - 探測成功只在這串連續失敗全部屬於 `probe_recovers`（預設 `api_unreachable`）時恢復；含 `api_rejected` 等其他 reason 時，要等實際請求成功。

@@ -16,7 +16,10 @@ def check_node_externals(value: Any, node_id: str) -> Tuple[str, ...]:
     """add_node(externals=) 的格式檢查；是否存在於 start() 時檢查（同 upstream）。"""
     if isinstance(value, str):
         raise ValueError("externals 必須是 id 序列，不可為單一字串")
-    return tuple(check_id(e, f"node {node_id} 的 external") for e in value)
+    refs = tuple(check_id(e, f"node {node_id} 的 external") for e in value)
+    if len(set(refs)) != len(refs):
+        raise ValueError(f"node {node_id} 的 externals 有重複的 id")
+    return refs
 
 
 class ExternalRound(NamedTuple):

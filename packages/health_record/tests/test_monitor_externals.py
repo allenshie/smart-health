@@ -452,3 +452,11 @@ def test_external_recorder_works_from_evaluation_thread(make, clock):
     wait_until(lambda: m.status()["evaluated_at"] is not None)
     assert ext_state(m, "mqtt")[0] == "unavailable"
     assert node_state(m, "a")[1] == "external_unavailable"
+
+
+def test_add_node_duplicate_externals_raises_value_error(make):
+    m = make()
+    m.add_lane("main", "Main")
+    m.add_external("mqtt", "MQTT", kind="mqtt", mode="connection")
+    with pytest.raises(ValueError):
+        m.add_node("a", "A", "main", externals=["mqtt", "mqtt"])
