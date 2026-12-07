@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "service": "relay",
+  "instance": "mock-relay",
+  "topology_version": "154f2501092a6150",
+  "lanes": [
+    {
+      "id": "main",
+      "label": "Main",
+      "parent": null,
+      "sequential": true,
+      "nodes": [
+        "receive",
+        "publish"
+      ]
+    },
+    {
+      "id": "delivery",
+      "label": "Delivery",
+      "parent": "receive",
+      "sequential": false,
+      "nodes": [
+        "deliver"
+      ]
+    }
+  ],
+  "externals": [
+    {
+      "id": "event-api",
+      "label": "Event API",
+      "kind": "http"
+    },
+    {
+      "id": "mqtt",
+      "label": "MQTT broker",
+      "kind": "mqtt"
+    }
+  ],
+  "nodes": [
+    {
+      "id": "receive",
+      "label": "Receive",
+      "upstream": [],
+      "dependencies": [],
+      "externals": []
+    },
+    {
+      "id": "publish",
+      "label": "Publish",
+      "upstream": [
+        "receive"
+      ],
+      "dependencies": [],
+      "externals": [
+        "mqtt"
+      ]
+    },
+    {
+      "id": "deliver",
+      "label": "Deliver",
+      "upstream": [
+        "receive"
+      ],
+      "dependencies": [],
+      "externals": [
+        "event-api"
+      ]
+    }
+  ]
+}

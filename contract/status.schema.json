@@ -21,6 +21,11 @@
       "propertyNames": {"$ref": "#/$defs/id"},
       "additionalProperties": {"$ref": "#/$defs/node_status"}
     },
+    "externals": {
+      "type": "object",
+      "propertyNames": {"$ref": "#/$defs/id"},
+      "additionalProperties": {"$ref": "#/$defs/node_status"}
+    },
     "recent_transitions": {
       "type": "array",
       "maxItems": 50,
@@ -34,6 +39,7 @@
   "then": {
     "properties": {
       "nodes": {"maxProperties": 0},
+      "externals": {"maxProperties": 0},
       "recent_transitions": {"maxItems": 0}
     }
   },
@@ -69,7 +75,8 @@
         "from": {"anyOf": [{"$ref": "#/$defs/state"}, {"type": "null"}]},
         "to": {"$ref": "#/$defs/state"},
         "reason": {"anyOf": [{"$ref": "#/$defs/reason"}, {"type": "null"}]},
-        "at": {"$ref": "#/$defs/timestamp"}
+        "at": {"$ref": "#/$defs/timestamp"},
+        "scope": {"enum": ["node", "external"]}
       },
       "additionalProperties": true
     }

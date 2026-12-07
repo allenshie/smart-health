@@ -1,0 +1,75 @@
+{
+  "schema_version": 1,
+  "service": "relay",
+  "instance": "mock-relay",
+  "topology_version": "154f2501092a6150",
+  "started_at": "2026-11-05T10:00:00.000+08:00",
+  "ready_at": "2026-11-05T10:00:00.000+08:00",
+  "evaluated_at": "2026-11-05T10:41:20.031+08:00",
+  "evaluation_age_s": 0.4,
+  "nodes": {
+    "receive": {
+      "state": "ok",
+      "reason": null,
+      "message": null,
+      "since": "2026-11-05T10:00:01.204+08:00",
+      "metrics": {
+        "events_per_min": 42.0
+      }
+    },
+    "publish": {
+      "state": "waiting",
+      "reason": "external_unavailable",
+      "message": "外部 mqtt 無法使用",
+      "since": "2026-11-05T10:41:07.512+08:00",
+      "metrics": {}
+    },
+    "deliver": {
+      "state": "ok",
+      "reason": null,
+      "message": null,
+      "since": "2026-11-05T10:00:01.204+08:00",
+      "metrics": {}
+    }
+  },
+  "externals": {
+    "event-api": {
+      "state": "ok",
+      "reason": null,
+      "message": null,
+      "since": "2026-11-05T10:00:01.204+08:00",
+      "metrics": {
+        "consecutive_failures": 0,
+        "last_success_age_s": 1.8
+      }
+    },
+    "mqtt": {
+      "state": "unavailable",
+      "reason": "disconnected",
+      "message": null,
+      "since": "2026-11-05T10:41:07.512+08:00",
+      "metrics": {
+        "reconnects": 2,
+        "disconnected_for_s": 12.5
+      }
+    }
+  },
+  "recent_transitions": [
+    {
+      "node": "publish",
+      "scope": "node",
+      "from": "ok",
+      "to": "waiting",
+      "reason": "external_unavailable",
+      "at": "2026-11-05T10:41:07.512+08:00"
+    },
+    {
+      "node": "mqtt",
+      "scope": "external",
+      "from": "ok",
+      "to": "unavailable",
+      "reason": "disconnected",
+      "at": "2026-11-05T10:41:07.512+08:00"
+    }
+  ]
+}

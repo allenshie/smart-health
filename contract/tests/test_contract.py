@@ -12,6 +12,8 @@ FIXTURES = CONTRACT_DIR / "fixtures"
 
 TOPOLOGY_FIXTURES = ["topology_edge.json", "topology_api.json"]
 STATUS_FIXTURES = ["status_edge_camera_down.json", "status_before_first_evaluation.json"]
+RELAY_TOPOLOGY = "topology_relay.json"
+RELAY_STATUS = "status_relay_mqtt_down.json"
 
 
 def load(path: Path):
@@ -25,8 +27,9 @@ def validator(name: str) -> Draft202012Validator:
 
 
 def compute_topology_version(doc: dict) -> str:
+    keys = {"lanes", "nodes"} | ({"externals"} if "externals" in doc else set())
     text = json.dumps(
-        {"lanes": doc["lanes"], "nodes": doc["nodes"]},
+        {k: doc[k] for k in keys},
         sort_keys=True,
         separators=(",", ":"),
     )
@@ -60,8 +63,8 @@ def test_fixtures_match_schema(status_validator, topology_validator):
         status_validator.validate(load(FIXTURES / name))
 
 
-@pytest.mark.parametrize("name", TOPOLOGY_FIXTURES)
-def test_topology_version_matches_content(name):
+@pytest.mark.parametrize("name", [*TOPOLOGY_FIXTURES, RELAY_TOPOLOGY])
+def test_topology_version_matches_fixture(name):
     doc = load(FIXTURES / name)
     assert doc["topology_version"] == compute_topology_version(doc)
 
@@ -264,3 +267,103 @@ def test_accepts_null_ready_at(status_validator, status_doc):
 def test_rejects_invalid_ready_at(status_validator, status_doc, bad):
     status_doc["ready_at"] = bad
     assert not status_validator.is_valid(status_doc)
+
+
+# ---------------------------------------------------------------- externals（SPEC 1.9）
+
+@pytest.fixture
+def relay_topology_doc():
+    return load(FIXTURES / RELAY_TOPOLOGY)
+
+
+@pytest.fixture
+def relay_status_doc():
+    return load(FIXTURES / RELAY_STATUS)
+
+
+def test_relay_fixtures_valid(topology_validator, status_validator):
+    topology_validator.validate(load(FIXTURES / RELAY_TOPOLOGY))
+    status_validator.validate(load(FIXTURES / RELAY_STATUS))
+
+
+def test_old_fixtures_still_valid(topology_validator, status_validator):
+    for name in TOPOLOGY_FIXTURES:
+        doc = load(FIXTURES / name)
+        assert "externals" not in doc
+        topology_validator.validate(doc)
+    for name in STATUS_FIXTURES:
+        doc = load(FIXTURES / name)
+        assert "externals" not in doc
+        status_validator.validate(doc)
+
+
+def test_relay_status_matches_topology(relay_status_doc, relay_topology_doc):
+    assert relay_status_doc["topology_version"] == relay_topology_doc["topology_version"]
+    assert set(relay_status_doc["nodes"]) == {n["id"] for n in relay_topology_doc["nodes"]}
+    assert set(relay_status_doc["externals"]) == {e["id"] for e in relay_topology_doc["externals"]}
+
+
+def test_relay_status_mqtt_down_content(relay_status_doc):
+    nodes, externals = relay_status_doc["nodes"], relay_status_doc["externals"]
+    assert nodes["publish"]["state"] == "waiting"
+    assert nodes["publish"]["reason"] == "external_unavailable"
+    assert nodes["publish"]["message"] == "外部 mqtt 無法使用"
+    assert externals["mqtt"]["state"] == "unavailable"
+    assert externals["mqtt"]["reason"] == "disconnected"
+    assert {"reconnects", "disconnected_for_s"} <= set(externals["mqtt"]["metrics"])
+    assert externals["event-api"]["state"] == "ok"
+    assert externals["event-api"]["metrics"]["consecutive_failures"] == 0
+    assert "last_success_age_s" in externals["event-api"]["metrics"]
+    assert all(t["scope"] in ("node", "external") for t in relay_status_doc["recent_transitions"])
+    assert any(t["scope"] == "external" for t in relay_status_doc["recent_transitions"])
+    assert relay_status_doc["ready_at"] is not None
+
+
+@pytest.mark.parametrize("bad", ["Mqtt", "1mqtt", "", "mq tt", "_mqtt"])
+def test_rejects_bad_external_kind(topology_validator, relay_topology_doc, bad):
+    relay_topology_doc["externals"][0]["kind"] = bad
+    assert not topology_validator.is_valid(relay_topology_doc)
+
+
+def test_rejects_external_without_kind(topology_validator, relay_topology_doc):
+    del relay_topology_doc["externals"][0]["kind"]
+    assert not topology_validator.is_valid(relay_topology_doc)
+
+
+def test_rejects_bad_external_id_or_node_external_ref(topology_validator, relay_topology_doc):
+    bad_id = copy.deepcopy(relay_topology_doc)
+    bad_id["externals"][0]["id"] = "Event API"
+    assert not topology_validator.is_valid(bad_id)
+
+    bad_ref = copy.deepcopy(relay_topology_doc)
+    bad_ref["nodes"][1]["externals"] = ["Mqtt"]
+    assert not topology_validator.is_valid(bad_ref)
+
+
+@pytest.mark.parametrize("bad", ["lane", "", None, 1])
+def test_rejects_bad_transition_scope(status_validator, relay_status_doc, bad):
+    relay_status_doc["recent_transitions"][0]["scope"] = bad
+    assert not status_validator.is_valid(relay_status_doc)
+
+
+def test_rejects_null_evaluated_at_with_externals(status_validator):
+    doc = load(FIXTURES / "status_before_first_evaluation.json")
+    doc["externals"] = {}
+    status_validator.validate(doc)
+    doc["externals"] = {
+        "mqtt": {
+            "state": "ok", "reason": None, "message": None,
+            "since": "2026-11-05T10:00:00+08:00", "metrics": {},
+        }
+    }
+    assert not status_validator.is_valid(doc)
+
+
+def test_rejects_bad_external_status(status_validator, relay_status_doc):
+    bad_key = copy.deepcopy(relay_status_doc)
+    bad_key["externals"]["Bad Key"] = bad_key["externals"].pop("mqtt")
+    assert not status_validator.is_valid(bad_key)
+
+    bad_state = copy.deepcopy(relay_status_doc)
+    bad_state["externals"]["mqtt"]["state"] = "broken"
+    assert not status_validator.is_valid(bad_state)

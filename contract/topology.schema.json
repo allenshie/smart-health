@@ -10,7 +10,8 @@
     "instance": {"type": "string", "minLength": 1},
     "topology_version": {"type": "string", "pattern": "^[0-9a-f]{16}$"},
     "lanes": {"type": "array", "items": {"$ref": "#/$defs/lane"}},
-    "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}}
+    "nodes": {"type": "array", "items": {"$ref": "#/$defs/node"}},
+    "externals": {"type": "array", "items": {"$ref": "#/$defs/external"}}
   },
   "additionalProperties": true,
   "$defs": {
@@ -34,7 +35,18 @@
         "id": {"$ref": "#/$defs/id"},
         "label": {"type": "string"},
         "upstream": {"type": "array", "items": {"$ref": "#/$defs/id"}},
-        "dependencies": {"type": "array", "items": {"$ref": "#/$defs/id"}}
+        "dependencies": {"type": "array", "items": {"$ref": "#/$defs/id"}},
+        "externals": {"type": "array", "items": {"$ref": "#/$defs/id"}}
+      },
+      "additionalProperties": true
+    },
+    "external": {
+      "type": "object",
+      "required": ["id", "label", "kind"],
+      "properties": {
+        "id": {"$ref": "#/$defs/id"},
+        "label": {"type": "string"},
+        "kind": {"$ref": "#/$defs/id"}
       },
       "additionalProperties": true
     }
