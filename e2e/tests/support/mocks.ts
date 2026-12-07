@@ -9,6 +9,7 @@ const CONTROL_URL: Record<string, string> = {
   "mock-edge-a": "http://mock-edge-a:19081",
   "mock-edge-b": "http://mock-edge-b:19081",
   "mock-api": "http://mock-api:19081",
+  "mock-relay": "http://mock-relay:19081",
 };
 
 /** POST /scenario 切換情境；控制接口完成切換後才回應。 */
@@ -19,7 +20,8 @@ export async function setScenario(request: APIRequestContext, service: string, n
 }
 
 const DOCKER_SOCKET = "/var/run/docker.sock";
-const COMPOSE_PROJECT = "smart-health-dev";
+// dev compose 以其他專案名稱啟動（-p）時，由 e2e/run.sh 傳入 SMART_HEALTH_E2E_PROJECT
+const COMPOSE_PROJECT = process.env.SMART_HEALTH_E2E_PROJECT || "smart-health-dev";
 
 function engine(method: string, path: string): Promise<{ status: number; body: string }> {
   return new Promise((resolve, reject) => {

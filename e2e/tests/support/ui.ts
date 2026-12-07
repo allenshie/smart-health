@@ -99,3 +99,39 @@ export async function expectLampsHold(page: Page, expected: LampSnapshot): Promi
 export function detailField(page: Page, label: string) {
   return page.locator("section.node-detail dt", { hasText: label }).locator("xpath=following-sibling::dd[1]");
 }
+
+/** 外部節點卡片的燈號快照：外部節點 id -> 顏色（data-color）與狀態文字（.external-state）。 */
+export async function externalSnapshot(page: Page): Promise<LampSnapshot> {
+  return page.locator("button.external-card").evaluateAll((els) =>
+    Object.fromEntries(
+      els.map((el) => [
+        el.getAttribute("data-external-id") ?? "",
+        {
+          color: el.getAttribute("data-color"),
+          state: el.querySelector(".external-state")?.textContent ?? "",
+        },
+      ]),
+    ),
+  );
+}
+
+/** 內部燈號與外部卡片合併（id 共用命名空間）。 */
+export async function allLampSnapshot(page: Page): Promise<LampSnapshot> {
+  return { ...(await lampSnapshot(page)), ...(await externalSnapshot(page)) };
+}
+
+/** 等到內部燈號與外部卡片都與預期完全相同。 */
+export async function waitAllLamps(page: Page, expected: LampSnapshot, timeout = 30_000): Promise<void> {
+  await expect.poll(() => allLampSnapshot(page), { timeout, message: "內部與外部燈號與預期不同" }).toEqual(expected);
+}
+
+/** 已符合的內部與外部燈號在後續數次更新後仍維持。 */
+export async function expectAllLampsHold(page: Page, expected: LampSnapshot): Promise<void> {
+  await waitForUpdates(page);
+  expect(await allLampSnapshot(page)).toEqual(expected);
+}
+
+/** 外部節點卡片。 */
+export function externalCard(page: Page, externalId: string) {
+  return page.locator(`button.external-card[data-external-id="${externalId}"]`);
+}

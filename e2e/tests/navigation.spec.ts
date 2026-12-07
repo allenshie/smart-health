@@ -12,6 +12,7 @@ const TARGET_IDS = [
   "mock-edge-a",
   "mock-edge-b",
   "mock-api",
+  "mock-relay",
   "raw-hang",
   "raw-http-500",
   "raw-invalid-json",
@@ -32,7 +33,7 @@ async function expectOverview(page: Page): Promise<void> {
 test("總覽 → 卡片 → 服務 → 回到總覽", async ({ page }) => {
   await page.goto("/");
   await expectOverview(page);
-  // 卡片依設定順序；統計列 4 類；10 個目標不分頁
+  // 卡片依設定順序；統計列 4 類；11 個目標不分頁
   const ids = await page.locator("a.target-card").evaluateAll((els) => els.map((el) => el.getAttribute("data-target-id")));
   expect(ids).toEqual(TARGET_IDS);
   await expect(page.getByRole("list", { name: "統計" }).locator("li")).toHaveCount(4);

@@ -2,6 +2,8 @@
 # 在官方 Playwright 映像檔內執行 e2e（只用於本機）。先啟動 dev compose：
 #   docker compose -f deploy/docker-compose.dev.yml up --build --wait
 #   e2e/run.sh [playwright test 的參數...]
+# 以其他專案名稱啟動 compose（docker compose -p <名稱>）時，設定網路與專案名稱：
+#   SMART_HEALTH_E2E_NETWORK=<名稱>_default SMART_HEALTH_E2E_PROJECT=<名稱> e2e/run.sh
 #
 # - 映像檔 tag 由 e2e/package.json 的 @playwright/test 確切版本組出，兩者一定一致。
 # - 容器加入 dev compose 網路，對真實後端 http://health-app:8000 測試。
@@ -32,6 +34,12 @@ if [[ ! -S "$SOCKET" ]]; then
 fi
 SOCKET_GID="$(stat -c %g "$SOCKET")"
 
+# 只有設定時才傳入容器；未設定時測試使用預設專案名稱 smart-health-dev
+PROJECT_ENV=()
+if [[ -n "${SMART_HEALTH_E2E_PROJECT:-}" ]]; then
+  PROJECT_ENV=(-e "SMART_HEALTH_E2E_PROJECT=$SMART_HEALTH_E2E_PROJECT")
+fi
+
 SHOTS="$ROOT/docs/screenshots"
 mkdir -p "$SHOTS"
 echo "使用映像檔 $IMAGE，網路 $NETWORK"
@@ -47,5 +55,6 @@ exec docker run --rm --init --ipc=host \
   -e HOME=/tmp/e2e-home \
   -e npm_config_cache=/tmp/e2e-home/.npm \
   -e CI=1 \
+  ${PROJECT_ENV[@]+"${PROJECT_ENV[@]}"} \
   "$IMAGE" \
   bash -c 'npm ci --no-audit --no-fund && npx playwright test "$@"' playwright "$@"
