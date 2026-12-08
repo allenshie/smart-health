@@ -80,3 +80,47 @@ async def test_api_and_missing_have_no_cache_control(app, path, status):
         resp = await client.get(path)
     assert resp.status_code == status
     assert "cache-control" not in resp.headers
+
+
+async def test_prefix_lookalikes_of_assets_are_no_cache(app, tmp_path):
+    static = tmp_path / "static"
+    (static / "assetsX").mkdir()
+    (static / "assetsX" / "a.js").write_text("1", encoding="utf-8")
+    (static / "assets-foo.js").write_text("1", encoding="utf-8")
+    async with api_client(app) as client:
+        root_file = await client.get("/assets-foo.js")
+        sibling = await client.get("/assetsX/a.js")
+    assert root_file.status_code == sibling.status_code == 200
+    assert root_file.headers["cache-control"] == NO_CACHE
+    assert sibling.headers["cache-control"] == NO_CACHE
+
+
+async def test_symlinked_static_dir(tmp_path):
+    cfg = tmp_path / "targets.yaml"
+    cfg.write_text(CONFIG_TEXT, encoding="utf-8")
+    real = tmp_path / "real"
+    (real / "assets").mkdir(parents=True)
+    (real / "index.html").write_text("<div id=root></div>", encoding="utf-8")
+    (real / "assets" / "index-abc123.js").write_text("1", encoding="utf-8")
+    link = tmp_path / "link"
+    link.symlink_to(real, target_is_directory=True)
+    app = create_app(load_config(cfg), static_dir=link)
+    async with api_client(app) as client:
+        asset = await client.get("/assets/index-abc123.js")
+        index = await client.get("/")
+    assert asset.headers["cache-control"] == IMMUTABLE
+    assert index.headers["cache-control"] == NO_CACHE
+
+
+async def test_head_asset_is_immutable(app):
+    async with api_client(app) as client:
+        resp = await client.head("/assets/index-abc123.js")
+    assert resp.status_code == 200
+    assert resp.headers["cache-control"] == IMMUTABLE
+
+
+async def test_post_root_is_405_without_cache_control(app):
+    async with api_client(app) as client:
+        resp = await client.post("/")
+    assert resp.status_code == 405
+    assert "cache-control" not in resp.headers
