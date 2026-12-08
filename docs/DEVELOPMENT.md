@@ -46,24 +46,68 @@ npm run lint && npm run typecheck && npm test && npm run build
 uv venv --python 3.11 .venv-build
 uv pip install --python .venv-build/bin/python build==1.2.2 twine==6.1.0
 .venv-build/bin/python -m build packages/health_record
-.venv-build/bin/twine check packages/health_record/dist/*
+.venv-build/bin/twine check --strict packages/health_record/dist/*
 ```
 
-CI 不做打包檢查，發布 PyPI 前在本機執行上面的指令。
+`ci.yml` 不做打包檢查；發布時 `publish-record.yml` 會建置、檢查並跑 wheel smoke test（2.1）。修改打包設定後，可以在本機跑同一個 smoke test，用只有 wheel 的 Python 3.10 環境，在 repo 以外的目錄執行：
+
+```bash
+uv venv --python 3.10 /tmp/smoke-venv   # 任何 repo 以外的路徑都可以
+uv pip install --python /tmp/smoke-venv/bin/python packages/health_record/dist/smart_health_record-X.Y.Z-py3-none-any.whl
+cp packages/health_record/scripts/wheel_smoke.py /tmp/smoke-venv/
+(cd /tmp/smoke-venv && bin/python -I wheel_smoke.py X.Y.Z)
+rm -rf /tmp/smoke-venv packages/health_record/dist
+```
 
 兩個 `pyproject.toml` 的 build-system 鎖定 `hatchling==1.27.0`，因為較新版本產生的 Metadata 2.5 會被 `twine` 6.1.0 拒絕（`'2.5' is not a valid metadata version`）。升級 hatchling 時要一併確認 twine 是否支援新的 Metadata 版本。
 
+### 2.1 發布函式庫
+
+推 `record-vX.Y.Z` tag 才會發布；只改文件或程式的 commit 不會發布，也不用升版本。`publish-record.yml` 依序執行：
+
+1. 檢查：tag 指向的 commit 必須已在 `main` 上；tag 的 `X.Y.Z` 必須等於 `packages/health_record/pyproject.toml` 的 `version`，而且 `CHANGELOG.md` 有 `### X.Y.Z（` 的段落；接著執行 ruff。
+2. 測試：Python 3.10 與 3.11 的契約與函式庫測試。
+3. 建置：wheel 與 sdist，`twine check --strict`，再用只安裝 wheel 的 Python 3.10 執行 `packages/health_record/scripts/wheel_smoke.py`。
+4. 發布：上面全部通過才執行，用 PyPI Trusted Publishing 上傳第 3 步建出、檢查過的檔案（不重新建置），repo 不存 PyPI token。
+
+發布步驟：
+
+1. 改版本號：`packages/health_record/pyproject.toml` 的 `version`、`src/smart_health_record/__init__.py` 的 `__version__`，以及 `tests/test_version.py` 的預期值。
+2. 更新 `CHANGELOG.md`：在函式庫段落加上 `### X.Y.Z（YYYY-MM-DD）`。
+3. 合併到 `main`，確認 `ci` 通過。
+4. 在同一個 commit 打 tag 並 push：
+
+   ```bash
+   git tag record-vX.Y.Z <commit>
+   git push origin record-vX.Y.Z
+   ```
+
+5. 確認 GitHub Actions 的 `publish-record` 通過，`https://pypi.org/project/smart-health-record/X.Y.Z/` 可以開啟。
+
+- tag 不在 `main` 上、格式不符、版本不一致或缺少 CHANGELOG 段落時，在第 1 步失敗、不發布。要修正時先刪除遠端的 tag（`git push origin :refs/tags/record-vX.Y.Z`），改好再重新打 tag。
+- PyPI 不允許重新上傳同一個版本：已發布的版本再推 tag，會在發布步驟失敗。發布後發現問題只能發新版本；上傳中途失敗（例如 wheel 已上傳、sdist 沒有）時，同樣不能用原版本補傳，要升版重發。
+- 要試跑 workflow 而不發布：在 GitHub 的 Actions → `publish-record` → Run workflow（`workflow_dispatch`），只執行第 1～3 步，版本取 `pyproject.toml` 的 `version`。
+- 0.2.0 與更早的版本是手動上傳，沒有 `record-v` tag；不要補打，會觸發重新上傳而失敗。
+
+第一次使用前的設定（只需做一次）：
+
+| 位置 | 設定 |
+|---|---|
+| PyPI → `smart-health-record` → Manage → Publishing → Add a new publisher（GitHub） | Owner `allenshie`、Repository `smart-health`、Workflow `publish-record.yml`、Environment `pypi` |
+| GitHub repo → Settings → Environments → New environment | 名稱 `pypi`；Deployment branches and tags 選 Selected branches and tags，只加 tag 規則 `record-v*`；建議加 Required reviewers（你自己），發布前要按核准 |
+
 ## 3. CI
 
-`.github/workflows/` 有兩個 workflow，`ci.yml` 是唯一的入口，測試全部通過後才呼叫 `docker.yml`（reusable workflow）。
+`.github/workflows/` 有三個 workflow：`ci.yml` 是測試與 Health App 映像檔的入口，測試全部通過後才呼叫 `docker.yml`（reusable workflow）；`publish-record.yml` 只負責發布函式庫（2.1）。
 
 | Workflow | 觸發 | Jobs（GitHub 上的名稱） |
 |---|---|---|
 | `ci.yml` | push 到 `main`、push `app-vX.Y.Z` tag、pull request、手動（`workflow_dispatch`）；只改 `**/*.md`、`docs/**` 時跳過（tag 不套用路徑過濾） | `ruff`、`record`（Python 3.10 與 3.11：契約與函式庫測試）、`backend`、`examples`、`frontend`（lint、typecheck、test、build），以及 `docker`（呼叫 `docker.yml`） |
 | `docker.yml` | 只由 `ci.yml` 的 `docker` job 呼叫（`workflow_call`），`needs` 上面 5 個測試 job | `docker / image`：建置 `linux/amd64`、`linux/arm64`，兩個平台都 smoke test，通過後推到 Docker Hub |
+| `publish-record.yml` | push `record-vX.Y.Z` tag、手動（`workflow_dispatch`，不發布） | `check`（版本、CHANGELOG、ruff）、`test`（Python 3.10 與 3.11：契約與函式庫測試）、`build`（建置、`twine check --strict`、wheel smoke test）、`publish`（只在 push tag 時執行，Trusted Publishing 上傳到 PyPI） |
 
 - 任一測試 job 失敗時，`docker / image` 不執行，不會推送映像檔。push 版本 tag 時也會重跑全部測試。
-- 測試 job 不使用 secrets；只有 `docker` job 明確傳入 `DOCKERHUB_TOKEN`（不用 `secrets: inherit`）。pytest 一律加 `--import-mode=importlib -W error`。
+- 測試 job 不使用 secrets；只有 `docker` job 明確傳入 `DOCKERHUB_TOKEN`（不用 `secrets: inherit`）。`publish-record.yml` 不使用任何 secret，只有 `publish` job 有 `id-token: write`。pytest 一律加 `--import-mode=importlib -W error`。
 - concurrency 只設在 `ci.yml`：pull request 以 ref 分組並取消舊執行；push 與手動執行以 commit 分組、不取消，同一個 commit 的 `main` 與 tag 執行會排隊。
 - `docker / image`：
   - pull request（包括 fork）只建置與 smoke test，不登入、不推送，也不使用 secrets；
@@ -80,15 +124,6 @@ CI 不做打包檢查，發布 PyPI 前在本機執行上面的指令。
     e2e/run.sh
     docker compose -f deploy/docker-compose.dev.yml down
     ```
-
-  - 函式庫打包檢查（見第 2 節）：
-
-    ```bash
-    .venv-build/bin/python -m build packages/health_record
-    .venv-build/bin/twine check packages/health_record/dist/*
-    ```
-
-- PyPI 發布由維護者手動執行。
 
 ### 3.1 檢查 GitHub Actions workflow
 

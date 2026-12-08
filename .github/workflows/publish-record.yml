@@ -1,0 +1,153 @@
+# 發布函式庫 smart-health-record 到 PyPI（docs/DEVELOPMENT.md 第 2.1 節）。
+#
+# 觸發：
+# - push tag record-vX.Y.Z：檢查、測試、建置、smoke test，全部通過後發布 X.Y.Z。
+# - workflow_dispatch：只跑檢查、測試、建置與 smoke test，不發布（試跑 workflow 用）。
+# 只改文件或程式的 commit 不會發布；發布一定要推 tag。
+#
+# tag 的規則：tag 指向的 commit 必須已在 main 上，X.Y.Z 必須等於 packages/health_record/pyproject.toml
+# 的 version，而且 CHANGELOG.md 要有「### X.Y.Z（」的段落，否則失敗、不發布。
+# PyPI 不允許重新上傳同一個版本，已發布的版本推 tag 會在發布步驟失敗。
+#
+# 上傳用 PyPI Trusted Publishing（OIDC）：repo 不存 PyPI token，
+# 只有 publish job 有 id-token: write，並使用 GitHub environment「pypi」。
+# 需要的設定見 docs/DEVELOPMENT.md 第 2.1 節。
+name: publish-record
+
+on:
+  push:
+    tags: ["record-v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: publish-record-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          # 完整歷史與所有分支，用來確認 tag 的 commit 已在 main 上
+          fetch-depth: 0
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.11"
+      - name: 檢查版本
+        id: version
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          REF_NAME: ${{ github.ref_name }}
+        run: |
+          package_version="$(python3 -c 'import tomllib; print(tomllib.load(open("packages/health_record/pyproject.toml", "rb"))["project"]["version"])')"
+          if [ "$EVENT_NAME" = "push" ] && [ "$REF_TYPE" = "tag" ]; then
+            if [[ ! "$REF_NAME" =~ ^record-v(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)$ ]]; then
+              echo "::error::tag「$REF_NAME」的格式不符，必須是 record-vX.Y.Z（X、Y、Z 是不含前導 0 的整數）"
+              exit 1
+            fi
+            version="${REF_NAME#record-v}"
+            if ! git merge-base --is-ancestor "$GITHUB_SHA" origin/main; then
+              echo "::error::tag「$REF_NAME」指向的 commit 不在 main 上；先合併到 main，再在 main 的 commit 打 tag"
+              exit 1
+            fi
+            if [ "$version" != "$package_version" ]; then
+              echo "::error::tag 的版本 $version 和 packages/health_record/pyproject.toml 的 version $package_version 不一致"
+              exit 1
+            fi
+          else
+            version="$package_version"
+          fi
+          if ! grep -qF "### $version（" CHANGELOG.md; then
+            echo "::error::CHANGELOG.md 沒有「### $version（」的段落"
+            exit 1
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "版本：$version"
+      - run: pip install ruff==0.8.4
+      - run: ruff check packages contract
+
+  test:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    strategy:
+      fail-fast: false
+      matrix:
+        python-version: ["3.10", "3.11"]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ matrix.python-version }}
+      - run: pip install -r contract/requirements-dev.txt -e packages/health_record
+      - name: 契約測試
+        run: python -m pytest contract/tests -v --import-mode=importlib -W error
+      - name: 函式庫測試
+        run: python -m pytest packages/health_record/tests -v --import-mode=importlib -W error
+
+  build:
+    needs: check
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      # 3.10 給 smoke test（支援的最低版本），3.11 是預設的 python，負責建置
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: |
+            3.10
+            3.11
+      - name: 建置
+        run: |
+          python -m pip install build==1.2.2 twine==6.1.0
+          python -m build packages/health_record --outdir dist
+          python -m twine check --strict dist/*
+          ls -l dist
+      - name: wheel smoke test（Python 3.10，只安裝 wheel）
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          wheel="dist/smart_health_record-${VERSION}-py3-none-any.whl"
+          test -f "$wheel" || { echo "::error::找不到 $wheel"; ls dist; exit 1; }
+          python3.10 -m venv "$RUNNER_TEMP/smoke"
+          "$RUNNER_TEMP/smoke/bin/pip" install --no-index "$wheel"
+          # 在 repo 以外的目錄執行，確保載入的是安裝好的 wheel
+          cp packages/health_record/scripts/wheel_smoke.py "$RUNNER_TEMP/"
+          cd "$RUNNER_TEMP" && timeout 120 "$RUNNER_TEMP/smoke/bin/python" -I wheel_smoke.py "$VERSION"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error
+
+  publish:
+    if: github.event_name == 'push' && github.ref_type == 'tag'
+    needs: [check, test, build]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    environment:
+      name: pypi
+      url: https://pypi.org/project/smart-health-record/${{ needs.check.outputs.version }}/
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: dist
+          path: dist/
+      # 上傳的就是 build job 建出、檢查過的那兩個檔案（wheel 另外做過 smoke test），不重新建置
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
