@@ -1,7 +1,7 @@
 # smart_health 規格書
 
 - **狀態：** 定稿
-- **版本：** 1.9（2026-12-07）
+- **版本：** 1.10（2026-12-08）
 
 各版本的變更見 [CHANGELOG.md](../CHANGELOG.md)。
 
@@ -627,6 +627,7 @@ targets:
 - `external_color`：算法同 `summary_color`，只看外部節點；架構沒有外部節點（或還沒有架構）時為 `null`。
 - `GET /api/targets/{id}` 的 `topology` 帶 `externals`（`[]` 表示沒有）與 `nodes[].externals`。`externals` 是 `{id: 節點狀態}`，規則和 `nodes` 完全相同（第 6.1 節）。
 - 沒有外部節點的服務：既有欄位的值都不變，`external_color` 為 `null`，`externals` 為 `{}`。
+- 前端靜態檔（`GET /` 等）的 `Cache-Control`：依實際送出的檔案位置判斷，不看原始 URL。`assets/` 之下（Vite 產生、檔名帶 hash）為 `public, max-age=31536000, immutable`；其他（`/`、`/index.html` 等）為 `no-cache`，瀏覽器每次向伺服器確認，沒變時以 ETag 回 304。304 與 200 的 `Cache-Control` 相同。靜態檔的 404、API、`/healthz` 不加這個標頭。
 - 找不到目標時回 404。
 - 回應**不包含 `base_url`** 和原始錯誤字串，錯誤以 `connection` 代碼呈現。
 - 記憶體內保留狀態變化，依 `(scope, node, at, to)` 去重，每個目標最多 `history_limit` 筆。後端重啟就會消失。`scope` 為 `node` 時以架構的 `nodes`、為 `external` 時以架構的 `externals` 判斷是不是已知的 id，不認得的略過。

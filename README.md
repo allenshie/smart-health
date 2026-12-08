@@ -33,7 +33,7 @@ docker compose -f deploy/docker-compose.yml up -d
 瀏覽 `http://<主機>:8000`（服務總覽）。對外 port、host 網路、設定檔欄位與網路安全限制見 [`docs/DEPLOY.md`](docs/DEPLOY.md)。
 
 - 修改 `config/targets.yaml` 後，要執行 `docker compose -f deploy/docker-compose.yml restart health-app` 才會生效（[修改設定後套用](docs/DEPLOY.md#11-修改設定後套用)）。
-- 升版（改 `image` 的 tag 後 `up -d`）之後，開過畫面的瀏覽器要按 `Ctrl+Shift+R` 強制重新整理，否則可能仍顯示舊版的畫面（[bridge 網路（預設）](docs/DEPLOY.md#21-bridge-網路預設)）。
+- 從 0.4.0 或更早升到 0.4.1 時，開過畫面的瀏覽器要按 `Ctrl+Shift+R` 強制重新整理一次；0.4.1 起一般重新整理（或新開分頁）即可。開著、從沒重新整理的分頁仍是舊版，重新整理才會更新（[bridge 網路（預設）](docs/DEPLOY.md#21-bridge-網路預設)）。
 - Health App 沒有驗證，不要對外開放 port；從外部查看畫面時用 SSH 通道（[從外部查看畫面](docs/DEPLOY.md#31-從外部查看畫面ssh-通道)）。
 
 ## 文件
