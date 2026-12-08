@@ -12,12 +12,12 @@ from typing import Any
 
 import httpx
 from fastapi import FastAPI
-from fastapi.staticfiles import StaticFiles
 
 from .config import AppConfig, load_config
 from .logging_setup import configure_logging
 from .poller import Poller
 from .routes import router
+from .static_files import CachedStaticFiles
 from .store import TargetStore
 
 log = logging.getLogger(__name__)
@@ -79,7 +79,7 @@ def create_app(
     app.include_router(router)
     if static_dir is not None:
         # 必須在所有 API 路由之後掛載
-        app.mount("/", StaticFiles(directory=static_dir, html=True), name="static")
+        app.mount("/", CachedStaticFiles(directory=static_dir, html=True), name="static")
     return app
 
 
