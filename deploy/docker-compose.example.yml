@@ -14,7 +14,7 @@ name: smart-health
 
 services:
   health-app:
-    image: allen70429/smart-health-app:0.4.0
+    image: allen70429/smart-health-app:0.4.1
     # bridge 網路（預設）：對外 port 用 SMART_HEALTH_PORT 調整（預設 8000），容器內固定監聽 8000。
     ports:
       - "${SMART_HEALTH_PORT:-8000}:8000"
